@@ -1,0 +1,68 @@
+:root {
+  /* Palette — Warm Archival Lab / Archival Editorial Utilitarianism */
+  --bg-paper: #F4F1EA;
+  --bg-paper-deep: #ECE8DD;
+  --bg-surface: #FCFBF8;
+  --bg-elevated: #FFFFFF;
+  --bg-sidebar: #0F2620;
+  --bg-sidebar-deep: #0B1D18;
+  --bg-sidebar-hover: rgba(244, 241, 234, 0.08);
+  --bg-sidebar-active: rgba(244, 241, 234, 0.14);
+
+  --ink-primary: #14221E;
+  --ink-secondary: #4B5D57;
+  --ink-muted: #73847E;
+  --ink-inverse: #F4F1EA;
+  --ink-inverse-muted: rgba(244, 241, 234, 0.64);
+
+  --line-subtle: #DFDDD4;
+  --line-strong: #C4C9BF;
+  --line-inverse: rgba(244, 241, 234, 0.14);
+
+  --accent-leaf: #235347;
+  --accent-leaf-hover: #1A3F35;
+  --accent-mint: #E2EFE8;
+  --accent-mint-ink: #1A483A;
+
+  --accent-signal: #D95D39;
+  --accent-signal-hover: #BF4B2A;
+  --accent-signal-soft: #FBE9E2;
+  --accent-signal-ink: #9E381A;
+
+  --accent-brass: #B8802E;
+  --accent-brass-soft: #F8EFE0;
+  --accent-brass-ink: #7F5518;
+
+  --danger: #B33A2E;
+  --danger-hover: #962C22;
+  --danger-soft: #FBEAE8;
+
+  --info: #2C5E7A;
+  --info-soft: #E5F0F6;
+
+  /* Typography */
+  --font-display: "Fraunces", "Noto Serif SC", Georgia, "Times New Roman", serif;
+  --font-sans: "Plus Jakarta Sans", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  /* Radius & Elevation */
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-pill: 999px;
+
+  --shadow-xs: 0 1px 2px rgba(20, 34, 30, 0.05);
+  --shadow-sm: 0 2px 6px rgba(20, 34, 30, 0.06), 0 1px 2px rgba(20, 34, 30, 0.04);
+  --shadow-md: 0 10px 28px rgba(15, 38, 32, 0.10), 0 2px 6px rgba(15, 38, 32, 0.05);
+  --shadow-lg: 0 24px 56px rgba(15, 38, 32, 0.22), 0 6px 16px rgba(15, 38, 32, 0.08);
+
+  /* Layout Dimensions */
+  --sidebar-width: 268px;
+  --topbar-height: 62px;
+
+  /* Motion */
+  --ease-archival: cubic-bezier(0.22, 1, 0.36, 1);
+  --duration-fast: 140ms;
+  --duration-base: 200ms;
+}
