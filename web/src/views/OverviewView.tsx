@@ -302,7 +302,7 @@ export function OverviewView({ ctx }: ViewProps) {
           style={{
             padding: '9px 13px',
             borderRadius: 'var(--radius-sm)',
-            background: 'rgba(252, 251, 248, 0.78)',
+            background: 'var(--bg-paper-deep)',
             border: '1px solid var(--line-subtle)',
           }}
         >

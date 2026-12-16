@@ -394,7 +394,7 @@ export function ProfilesView({ ctx }: ViewProps) {
           style={{
             borderColor: 'var(--accent-brass)',
             borderWidth: 1.5,
-            background: 'linear-gradient(135deg, #FBF5EA 0%, #FCFBF8 55%, #EEF5F1 100%)',
+            background: '#FFFFFF',
           }}
         >
           <div className="row-between" style={{ alignItems: 'flex-start', flexWrap: 'wrap' }}>

@@ -608,7 +608,7 @@ export function PagesView({ ctx }: ViewProps) {
                   <div
                     style={{
                       borderTop: '1px solid var(--line-subtle)',
-                      background: 'rgba(244, 241, 234, 0.45)',
+                      background: 'var(--bg-paper-deep)',
                       padding: '10px 18px 14px',
                     }}
                     className="stack-xs"

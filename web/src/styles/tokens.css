@@ -1,44 +1,44 @@
 :root {
-  /* Palette — Warm Archival Lab / Archival Editorial Utilitarianism */
-  --bg-paper: #F4F1EA;
-  --bg-paper-deep: #ECE8DD;
-  --bg-surface: #FCFBF8;
+  /* Palette — Pure White Archival Workbench */
+  --bg-paper: #FFFFFF;
+  --bg-paper-deep: #F6F7F9;
+  --bg-surface: #FFFFFF;
   --bg-elevated: #FFFFFF;
-  --bg-sidebar: #0F2620;
-  --bg-sidebar-deep: #0B1D18;
-  --bg-sidebar-hover: rgba(244, 241, 234, 0.08);
-  --bg-sidebar-active: rgba(244, 241, 234, 0.14);
+  --bg-sidebar: #FFFFFF;
+  --bg-sidebar-deep: #FAFAFB;
+  --bg-sidebar-hover: #F3F4F6;
+  --bg-sidebar-active: #EDF5F1;
 
-  --ink-primary: #14221E;
-  --ink-secondary: #4B5D57;
-  --ink-muted: #73847E;
-  --ink-inverse: #F4F1EA;
-  --ink-inverse-muted: rgba(244, 241, 234, 0.64);
+  --ink-primary: #111827;
+  --ink-secondary: #4B5563;
+  --ink-muted: #6B7280;
+  --ink-inverse: #FFFFFF;
+  --ink-inverse-muted: rgba(255, 255, 255, 0.72);
 
-  --line-subtle: #DFDDD4;
-  --line-strong: #C4C9BF;
-  --line-inverse: rgba(244, 241, 234, 0.14);
+  --line-subtle: #E5E7EB;
+  --line-strong: #D1D5DB;
+  --line-inverse: rgba(255, 255, 255, 0.14);
 
-  --accent-leaf: #235347;
-  --accent-leaf-hover: #1A3F35;
-  --accent-mint: #E2EFE8;
-  --accent-mint-ink: #1A483A;
+  --accent-leaf: #1F5144;
+  --accent-leaf-hover: #173E34;
+  --accent-mint: #E6F3ED;
+  --accent-mint-ink: #164437;
 
   --accent-signal: #D95D39;
   --accent-signal-hover: #BF4B2A;
-  --accent-signal-soft: #FBE9E2;
+  --accent-signal-soft: #FDF0EC;
   --accent-signal-ink: #9E381A;
 
   --accent-brass: #B8802E;
-  --accent-brass-soft: #F8EFE0;
+  --accent-brass-soft: #FEF7EB;
   --accent-brass-ink: #7F5518;
 
   --danger: #B33A2E;
   --danger-hover: #962C22;
-  --danger-soft: #FBEAE8;
+  --danger-soft: #FDF0EE;
 
   --info: #2C5E7A;
-  --info-soft: #E5F0F6;
+  --info-soft: #EDF5FA;
 
   /* Typography */
   --font-display: "Fraunces", "Noto Serif SC", Georgia, "Times New Roman", serif;
@@ -52,10 +52,10 @@
   --radius-lg: 14px;
   --radius-pill: 999px;
 
-  --shadow-xs: 0 1px 2px rgba(20, 34, 30, 0.05);
-  --shadow-sm: 0 2px 6px rgba(20, 34, 30, 0.06), 0 1px 2px rgba(20, 34, 30, 0.04);
-  --shadow-md: 0 10px 28px rgba(15, 38, 32, 0.10), 0 2px 6px rgba(15, 38, 32, 0.05);
-  --shadow-lg: 0 24px 56px rgba(15, 38, 32, 0.22), 0 6px 16px rgba(15, 38, 32, 0.08);
+  --shadow-xs: 0 1px 2px rgba(17, 24, 39, 0.04);
+  --shadow-sm: 0 2px 6px rgba(17, 24, 39, 0.05), 0 1px 2px rgba(17, 24, 39, 0.03);
+  --shadow-md: 0 10px 28px rgba(17, 24, 39, 0.08), 0 2px 6px rgba(17, 24, 39, 0.04);
+  --shadow-lg: 0 24px 56px rgba(17, 24, 39, 0.16), 0 6px 16px rgba(17, 24, 39, 0.06);
 
   /* Layout Dimensions */
   --sidebar-width: 268px;

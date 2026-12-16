@@ -1,25 +1,25 @@
 :root {
-  /* Palette — Warm Archival Lab */
-  --paper: #F4F1EA;
-  --paper-deep: #EAE4D7;
-  --vellum: #FCFBF8;
+  /* Palette — Pure White Editorial Workbench */
+  --paper: #FFFFFF;
+  --paper-deep: #F6F7F9;
+  --vellum: #FFFFFF;
   --spruce: #0F2620;
   --spruce-soft: #17362E;
-  --ink: #14221E;
-  --ink-muted: #586963;
-  --ink-faint: #7A8A84;
-  --leaf: #235347;
-  --leaf-soft: rgba(35, 83, 71, 0.10);
+  --ink: #111827;
+  --ink-muted: #4B5563;
+  --ink-faint: #6B7280;
+  --leaf: #1F5144;
+  --leaf-soft: rgba(31, 81, 68, 0.08);
   --vermilion: #D95D39;
   --vermilion-deep: #B84423;
-  --vermilion-soft: rgba(217, 93, 57, 0.11);
+  --vermilion-soft: rgba(217, 93, 57, 0.09);
   --brass: #B8802E;
-  --brass-soft: rgba(184, 128, 46, 0.13);
+  --brass-soft: rgba(184, 128, 46, 0.11);
 
   /* Architectural Hairlines */
-  --line: rgba(15, 38, 32, 0.15);
-  --line-strong: rgba(15, 38, 32, 0.32);
-  --line-dark: rgba(244, 241, 234, 0.16);
+  --line: #E5E7EB;
+  --line-strong: #CBD1D8;
+  --line-dark: rgba(255, 255, 255, 0.16);
 
   /* Typography */
   --font-display: "Fraunces", "Noto Serif SC", Georgia, serif;
@@ -30,8 +30,8 @@
   --radius-xs: 3px;
   --radius-sm: 6px;
   --radius-md: 10px;
-  --shadow-card: 0 1px 0 rgba(15, 38, 32, 0.06), 0 14px 34px -22px rgba(15, 38, 32, 0.22);
-  --shadow-elevated: 0 2px 0 rgba(15, 38, 32, 0.08), 0 24px 52px -26px rgba(15, 38, 32, 0.28);
+  --shadow-card: 0 1px 2px rgba(17, 24, 39, 0.04), 0 10px 26px -18px rgba(17, 24, 39, 0.12);
+  --shadow-elevated: 0 2px 6px rgba(17, 24, 39, 0.05), 0 20px 44px -24px rgba(17, 24, 39, 0.18);
 
   /* Layout Rhythm */
   --container-max: 1260px;

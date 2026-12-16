@@ -359,7 +359,7 @@ export function App() {
               style={{
                 border: 'none',
                 background: 'transparent',
-                color: 'rgba(244, 241, 234, 0.72)',
+                color: 'var(--ink-secondary)',
                 padding: 0,
                 fontSize: 11,
               }}

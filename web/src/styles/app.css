@@ -23,11 +23,7 @@ body {
 }
 
 body {
-  background-image:
-    radial-gradient(circle at 18% 12%, rgba(35, 83, 71, 0.035), transparent 44%),
-    radial-gradient(circle at 86% 88%, rgba(184, 128, 46, 0.045), transparent 40%),
-    radial-gradient(rgba(20, 34, 30, 0.04) 0.75px, transparent 0.75px);
-  background-size: 100% 100%, 100% 100%, 22px 22px;
+  background-image: none;
 }
 
 h1,
@@ -109,12 +105,12 @@ button {
   position: fixed;
   inset: 0 auto 0 0;
   width: var(--sidebar-width);
-  background: linear-gradient(180deg, var(--bg-sidebar) 0%, var(--bg-sidebar-deep) 100%);
-  color: var(--ink-inverse);
+  background: var(--bg-sidebar);
+  color: var(--ink-primary);
   display: flex;
   flex-direction: column;
   z-index: 40;
-  border-right: 1px solid rgba(255, 255, 255, 0.06);
+  border-right: 1px solid var(--line-subtle);
   transition: transform var(--duration-base) var(--ease-archival);
 }
 
@@ -123,7 +119,7 @@ button {
   align-items: center;
   gap: 12px;
   padding: 20px 18px 16px;
-  border-bottom: 1px solid var(--line-inverse);
+  border-bottom: 1px solid var(--line-subtle);
 }
 
 .sidebar-brand-text {
@@ -137,13 +133,13 @@ button {
   font-size: 19px;
   font-weight: 700;
   letter-spacing: -0.02em;
-  color: var(--ink-inverse);
+  color: var(--ink-primary);
   line-height: 1.15;
 }
 
 .sidebar-brand-sub {
   font-size: 11px;
-  color: var(--ink-inverse-muted);
+  color: var(--ink-muted);
   letter-spacing: 0.04em;
   text-transform: uppercase;
   margin-top: 2px;
@@ -163,7 +159,7 @@ button {
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.08em;
-  color: var(--ink-inverse-muted);
+  color: var(--ink-muted);
   padding: 0 10px 6px;
   display: flex;
   align-items: center;
@@ -185,7 +181,7 @@ button {
   border-radius: var(--radius-sm);
   border: 1px solid transparent;
   background: transparent;
-  color: rgba(244, 241, 234, 0.84);
+  color: var(--ink-secondary);
   font-size: 13.5px;
   font-weight: 500;
   text-align: left;
@@ -197,13 +193,13 @@ button {
 
 .nav-item:hover {
   background: var(--bg-sidebar-hover);
-  color: var(--ink-inverse);
+  color: var(--ink-primary);
 }
 
 .nav-item.active {
   background: var(--bg-sidebar-active);
-  color: var(--ink-inverse);
-  border-color: rgba(244, 241, 234, 0.14);
+  color: var(--accent-leaf);
+  border-color: rgba(31, 81, 68, 0.14);
   font-weight: 600;
 }
 
@@ -213,7 +209,7 @@ button {
 }
 
 .nav-item.active .nav-icon {
-  color: #E78D6F;
+  color: var(--accent-leaf);
   opacity: 1;
 }
 
@@ -223,8 +219,8 @@ button {
   font-size: 11px;
   padding: 1px 6px;
   border-radius: var(--radius-pill);
-  background: rgba(244, 241, 234, 0.12);
-  color: rgba(244, 241, 234, 0.85);
+  background: var(--bg-paper-deep);
+  color: var(--ink-secondary);
 }
 
 .profile-rail-item {
@@ -236,7 +232,7 @@ button {
   border-radius: var(--radius-sm);
   border: 1px solid transparent;
   background: transparent;
-  color: rgba(244, 241, 234, 0.8);
+  color: var(--ink-secondary);
   font-size: 12.5px;
   text-align: left;
   transition: background-color var(--duration-fast) ease, color var(--duration-fast) ease;
@@ -244,13 +240,13 @@ button {
 
 .profile-rail-item:hover {
   background: var(--bg-sidebar-hover);
-  color: var(--ink-inverse);
+  color: var(--ink-primary);
 }
 
 .profile-rail-item.active {
-  background: rgba(217, 93, 57, 0.18);
-  border-color: rgba(217, 93, 57, 0.42);
-  color: var(--ink-inverse);
+  background: var(--accent-signal-soft);
+  border-color: rgba(217, 93, 57, 0.28);
+  color: var(--accent-signal-ink);
 }
 
 .profile-rail-meta {
@@ -269,7 +265,7 @@ button {
 
 .profile-rail-sub {
   font-size: 11px;
-  color: var(--ink-inverse-muted);
+  color: var(--ink-muted);
   display: flex;
   align-items: center;
   gap: 6px;
@@ -277,11 +273,11 @@ button {
 
 .sidebar-footer {
   padding: 12px;
-  border-top: 1px solid var(--line-inverse);
+  border-top: 1px solid var(--line-subtle);
   display: flex;
   flex-direction: column;
   gap: 8px;
-  background: rgba(0, 0, 0, 0.14);
+  background: var(--bg-sidebar-deep);
 }
 
 .connection-pill {
@@ -291,17 +287,17 @@ button {
   gap: 9px;
   padding: 9px 11px;
   border-radius: var(--radius-sm);
-  border: 1px solid rgba(244, 241, 234, 0.14);
-  background: rgba(244, 241, 234, 0.06);
-  color: var(--ink-inverse);
+  border: 1px solid var(--line-subtle);
+  background: #FFFFFF;
+  color: var(--ink-primary);
   font-size: 12.5px;
   text-align: left;
   transition: background-color var(--duration-fast) ease, border-color var(--duration-fast) ease;
 }
 
 .connection-pill:hover {
-  background: rgba(244, 241, 234, 0.12);
-  border-color: rgba(244, 241, 234, 0.25);
+  background: var(--bg-paper-deep);
+  border-color: var(--line-strong);
 }
 
 .connection-pill-info {
@@ -319,7 +315,7 @@ button {
 .connection-pill-sub {
   font-family: var(--font-mono);
   font-size: 11px;
-  color: var(--ink-inverse-muted);
+  color: var(--ink-muted);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -331,15 +327,15 @@ button {
   justify-content: space-between;
   padding: 2px 4px 0;
   font-size: 11px;
-  color: var(--ink-inverse-muted);
+  color: var(--ink-muted);
 }
 
 .sidebar-footnote a {
-  color: rgba(244, 241, 234, 0.72);
+  color: var(--ink-secondary);
 }
 
 .sidebar-footnote a:hover {
-  color: var(--ink-inverse);
+  color: var(--ink-primary);
 }
 
 .sidebar-backdrop {
@@ -367,7 +363,7 @@ button {
   align-items: center;
   gap: 14px;
   padding: 0 26px;
-  background: rgba(244, 241, 234, 0.88);
+  background: rgba(255, 255, 255, 0.92);
   backdrop-filter: blur(10px);
   border-bottom: 1px solid var(--line-subtle);
 }
@@ -476,9 +472,9 @@ button {
   justify-content: space-between;
   gap: 12px;
   padding: 9px 26px;
-  background: linear-gradient(90deg, var(--accent-brass-soft) 0%, #FBF5EA 100%);
-  border-bottom: 1px solid rgba(184, 128, 46, 0.28);
-  color: var(--accent-brass-ink);
+  background: #F9FAFB;
+  border-bottom: 1px solid var(--line-subtle);
+  color: var(--ink-secondary);
   font-size: 12.5px;
 }
 
@@ -590,7 +586,7 @@ button {
 }
 
 .badge-cancelled {
-  background: #ECEBE6;
+  background: #F3F4F6;
   color: var(--ink-muted);
   border-color: var(--line-subtle);
 }
@@ -1038,7 +1034,7 @@ button {
   text-transform: uppercase;
   letter-spacing: 0.05em;
   color: var(--ink-muted);
-  background: rgba(244, 241, 234, 0.6);
+  background: #FAFAFB;
   border-bottom: 1px solid var(--line-subtle);
   white-space: nowrap;
 }
