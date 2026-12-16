@@ -1,8 +1,13 @@
-# TabOOM 后端
+# TabOOM
 
-这是本机运行的标签归档后端，面向 Chrome、Edge 的多个 Profile。产品名为 TabOOM，取自 Tab 与 OOM（Out of Memory）。新前端可以根据独立 API 契约实现，已有调试页面暂时保留。
+面向 Chrome、Edge 多 Profile 的本地优先标签归档与检索系统。产品名为 TabOOM，取自 Tab 与 OOM（Out of Memory）。仓库包含四个部分：
 
-后端采用 Node.js 内置 HTTP 服务和 SQLite，浏览器扩展只负责各 Profile 内的采集与恢复。选择这一结构，是为了集中保存记录，同时让浏览器操作保持原来的账号环境。
+- `server/`：基于 Node.js 内置 HTTP 服务和 SQLite 的本机后端 API。
+- `extension/`：运行在各个浏览器 Profile 内的采集与恢复代理扩展。
+- `web/`：面向控制端的独立 Web 控制台前端，覆盖全部 33 个 OpenAPI 契约能力，并内置交互式 Demo 模式。
+- `site/`：产品展示与架构着陆页，内置交互式 Tab-OOM 内存模拟器与 OpenAPI 接口目录。
+
+后端采用 Node.js 内置 HTTP 服务和 SQLite，浏览器扩展只负责各 Profile 内的采集与恢复。选择这一结构，是为了集中保存记录，同时让浏览器操作保持原来的账号环境。已有调试页面暂时保留。
 
 ## 运行
 
@@ -47,15 +52,52 @@ node server/main.mjs --ui-origin http://localhost:5173
 
 参与的每个 Profile 都要加载 extension 文件夹，并使用自己的稳定 ID 登记。固定扩展 ID 为 idmhanbmflcepmihpaclmdiaekddehhm。登记后后台按 30 秒间隔轮询，停用后清除轮询。
 
+## 控制台前端 (`web/`)
+
+`web/` 是面向本机控制端的 React + TypeScript 单页应用，完整覆盖 TabOOM 全部 API 能力：多 Profile 登记/改名/凭据轮换/离线唤起、归档批次查看与按需正文加载、原句摘录、中文全文检索与网站统计、原 Profile 恢复与抓取命令队列（幂等键/取消）、AI 模型与持久摘要队列（取消/显式重试）。
+
+1. 启动允许前端来源的本机后端（同时放行 `http://localhost:5173` 与 `http://127.0.0.1:5173`）：
+
+~~~powershell
+npm run start:dev-api
+~~~
+
+2. 安装依赖并启动控制台开发服务（默认 `http://localhost:5173`）：
+
+~~~powershell
+npm --prefix web install
+npm run dev:web
+~~~
+
+在连接设置中填入 `npm run token` 输出（或 `.tabloom-data/controller.token` 中）的 Bearer 令牌即可接入实时后端；无需启动后端时，也可直接切换到内置 **Demo 模式** 体验完整交互流程。构建生产产物可执行 `npm run build:web`。
+
+## 产品展示页 (`site/`)
+
+`site/` 是 TabOOM 的产品展示与交互式架构着陆页，内置可交互的 **Tab-OOM 内存模拟器** 与 **OpenAPI 契约目录**。
+
+~~~powershell
+npm --prefix site install
+npm run dev:site
+~~~
+
+默认运行在 `http://localhost:5174`。构建静态发布包：
+
+~~~powershell
+npm run build:site
+~~~
+
+如需一次性构建控制台前端与产品展示页，可运行 `npm run build:all`。
+
 ## 验证
 
 ~~~powershell
 npm run test:backend
+npm run test:web
 npm test
 python tests/browser-backend.py
 ~~~
 
-前两个命令无需第三方依赖。全量测试中的两项原生 IndexedDB 测试需要可用 Chromium，会使用临时配置。Python 集成测试需要 Playwright 和可用 Chromium，可用 TABLOOM_CHROMIUM 指定可执行文件。
+前三个命令无需第三方依赖（其中 `npm run test:web` 启动真实本机 HTTP + 临时 SQLite 服务，验证控制台前端 `HttpTabOomClient` 所依赖的 CORS、认证与全套 API 契约）。全量测试中的两项原生 IndexedDB 测试需要可用 Chromium，会使用临时配置。Python 集成测试需要 Playwright 和可用 Chromium，可用 TABLOOM_CHROMIUM 指定可执行文件。
 
 后端与双临时 Profile 的真实 Chromium 流程已经验证，见 [验证记录](docs/VALIDATION.md)。没有对用户正在使用的 Profile、标签或模型服务进行操作。
 

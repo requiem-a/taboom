@@ -6,9 +6,16 @@
   "type": "module",
   "scripts": {
     "start": "node server/main.mjs",
+    "start:dev-api": "node server/main.mjs start --ui-origin http://localhost:5173 --ui-origin http://127.0.0.1:5173",
     "token": "node server/main.mjs token",
+    "dev:web": "npm --prefix web run dev",
+    "dev:site": "npm --prefix site run dev",
+    "build:web": "npm --prefix web run build",
+    "build:site": "npm --prefix site run build",
+    "build:all": "npm --prefix web run build && npm --prefix site run build",
     "test": "node --test",
-    "test:backend": "node --test tests/api.test.mjs tests/server-repository.test.mjs tests/commands.test.mjs tests/jobs.test.mjs tests/backend-client.test.mjs tests/backend-agent.test.mjs tests/main.test.mjs"
+    "test:backend": "node --test tests/api.test.mjs tests/server-repository.test.mjs tests/commands.test.mjs tests/jobs.test.mjs tests/backend-client.test.mjs tests/backend-agent.test.mjs tests/main.test.mjs",
+    "test:web": "node --test tests/web-frontend-integration.test.mjs"
   },
   "engines": {"node": ">=22.22.0"}
 }
