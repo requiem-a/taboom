@@ -1,0 +1,37 @@
+{
+  "manifest_version": 3,
+  "name": "TabOOM · 标签归档",
+  "description": "按窗口保存和恢复标签，保留每次出现记录，查找经常打开的网站。",
+  "version": "0.1.0",
+  "minimum_chrome_version": "116",
+  "action": {
+    "default_title": "打开 TabOOM 工作台"
+  },
+  "icons": {
+    "16": "icon16.png",
+    "32": "icon32.png",
+    "48": "icon48.png",
+    "128": "icon128.png"
+  },
+  "permissions": [
+    "tabs",
+    "storage",
+    "scripting",
+    "alarms",
+    "unlimitedStorage"
+  ],
+  "optional_host_permissions": [
+    "http://*/*",
+    "https://*/*"
+  ],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "incognito": "not_allowed",
+  "options_page": "index.html#settings",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA0XDlH/9+o1w8hXEXgv9RMoOPlJXzqKT6vJqqidZCTN24oS3PFDvyY1ZlkmovRFlLilmSYhPWPmrLCdupH2sWpOTUE9LUe82GLyEvVrLWdF0Nx8UJRkMSlngrslwYRxL/1A+kJLW6XwlGtCxl3jKODdjQgZXU50lziUmeRJpXMx8TK1gtFbF0rO+HE9VDet8qmEFaYrbRsVFHGrmpxjCz97ZcFsyLHBiP38b67XxKF+4ECCmNCC/a9CPuK6iJ1IgQ/lAlXpOoL6Jy4RrlNGpQUFVCQd2tQ+M47cJVjzl195AhNvzK0FNWgJ/jLAcY6JhdcaVs3WgTW9+k0wFNs3Dd1wIDAQAB",
+  "optional_permissions": [
+    "nativeMessaging"
+  ]
+}

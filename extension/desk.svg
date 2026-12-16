@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 380 232">
+<defs>
+ <linearGradient id="face" x1=".15" y1="0" x2=".7" y2="1"><stop stop-color="#ffe3b6"/><stop offset="1" stop-color="#eda162"/></linearGradient>
+ <linearGradient id="lid" x1="0" x2=".5" y1="0" y2="1"><stop stop-color="#ffdfaf"/><stop offset="1" stop-color="#fab16b"/></linearGradient>
+ <pattern id="lines" width="5" height="5" patternUnits="userSpaceOnUse"><path d="M0 5L5 0" stroke="#794723" stroke-width=".7" opacity=".33"/></pattern>
+</defs>
+<g fill="none" stroke="#97baa4" opacity=".43"><ellipse cx="206" cy="131" rx="170" ry="63" transform="rotate(-17 206 131)" stroke-dasharray="4 7"/><circle cx="204" cy="119" r="107" stroke-opacity=".38"/><circle cx="204" cy="119" r="135" stroke-opacity=".25"/></g>
+<g fill="#f5c791"><path d="M47 81q9 0 9-11 0 11 9 11-9 0-9 11 0-11-9-11M316 65q12 0 12-14 0 14 12 14-12 0-12 14 0-14-12-14"/><circle cx="73" cy="143" r="3"/><circle cx="291" cy="188" r="3"/></g>
+<path d="M67 183L208 216 326 177 185 148Z" fill="#0a2f28" opacity=".44"/>
+<g stroke="#173c34" stroke-width="2" stroke-linejoin="round">
+<path d="M99 101L170 76 307 97 301 169 227 201 105 175Z" fill="#c27a41"/>
+<path d="M99 101L172 76 305 96 229 128Z" fill="#844e35"/>
+<g transform="translate(162 25) skewY(8)">
+ <rect width="128" height="114" rx="7" fill="#a7ceba"/><path d="M1 20H127"/>
+ <g fill="#f8ebcd" stroke-width="1"><circle cx="10" cy="10" r="3"/><circle cx="20" cy="10" r="3"/><circle cx="30" cy="10" r="3"/></g>
+ <path d="M73 10h42 M14 31h100M14 43h92" fill="none" stroke-linecap="round" stroke="#508470" stroke-width="4"/>
+</g>
+<g transform="translate(132 41) skewY(9)">
+ <rect width="136" height="117" rx="7" fill="#f9edcf"/><path d="M0 21h136"/>
+ <g fill="#d1884c" stroke-width="1"><circle cx="12" cy="10" r="3"/><circle cx="22" cy="10" r="3"/><circle cx="32" cy="10" r="3"/></g>
+ <path d="M78 10h45 M16 34h100M16 45h78" fill="none" stroke-linecap="round" stroke="#97b59d" stroke-width="4"/>
+</g>
+<g transform="translate(97 61) skewY(10)">
+ <rect width="145" height="100" rx="7" fill="#fff8e9"/><path d="M0 22h145"/>
+ <g stroke-width="1"><circle fill="#f5975f" cx="12" cy="11" r="3"/><circle fill="#f5c56d" cx="22" cy="11" r="3"/><circle fill="#6ba384" cx="32" cy="11" r="3"/></g>
+ <path d="M75 11h55" stroke="#c2cbbb" stroke-linecap="round" stroke-width="4"/>
+ <rect x="12" y="32" width="33" height="25" rx="3" fill="#aacbb6" stroke="none"/><path d="M54 36h70M54 46h52" stroke="#52836a" stroke-width="5" stroke-linecap="round"/>
+</g>
+<path d="M238 125L305 95 301 169 227 201Z" fill="#d08046"/><path d="M238 125L305 95 301 169 227 201Z" fill="url(#lines)"/>
+<path d="M91 104L238 127 227 201 95 177Z" fill="url(#face)"/>
+<path d="M89 104L238 126 236 140 88 118Z" fill="url(#lid)"/>
+<path d="M238 126L308 95 307 108 236 140Z" fill="#db8950"/>
+<path d="M139 143L186 151 184 169 138 161Z" fill="#fff7df"/>
+<path d="M148 153L176 158" stroke="#a46636" stroke-width="3" stroke-linecap="round"/>
+</g></svg>

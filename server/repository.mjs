@@ -1,0 +1,227 @@
+import { DatabaseSync } from 'node:sqlite';
+import { mkdirSync } from 'node:fs';
+import path from 'node:path';
+import { buildLibrary, pageKey, siteKey } from '../extension/library.js';
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const normalize = value => String(value ?? '').normalize('NFKC').toLowerCase();
+function fail(message, status = 400) { const error = new Error(message); error.status = status; throw error; }
+function uuid(value) { if (typeof value !== 'string' || !UUID.test(value)) fail('Invalid UUID'); return value.toLowerCase(); }
+function integer(value) { return Number.isSafeInteger(value) && value >= 0; }
+function name(value) { if (typeof value !== 'string' || !value.trim() || value.trim().length > 100) fail('Invalid profile name'); return value.trim(); }
+function directory(value = '') { if (typeof value !== 'string' || (value && !/^(Default|Profile [1-9]\d*)$/.test(value))) fail('Invalid profile directory'); return value; }
+function publicProfile(row) {
+  return row ? { id: row.id, name: row.name, browser: row.browser, directory: row.directory, createdAt: row.createdAt, lastSeenAt: row.lastSeenAt } : null;
+}
+function webpage(value) {
+  if (typeof value !== 'string' || value.length > 16384 || !pageKey(value)) fail('Invalid HTTP(S) URL');
+  const url = new URL(value);
+  if (url.username || url.password) fail('URL credentials are not accepted');
+  return value;
+}
+function publicTab(tab, includeText) {
+  const result = { id: tab.id, url: tab.url, title: tab.title, index: tab.tabIndex,
+    pinned: Boolean(tab.pinned), active: Boolean(tab.active), hasText: Boolean(tab.hasText), truncated: Boolean(tab.truncated) };
+  if (tab.contentStatus !== null) result.contentStatus = tab.contentStatus;
+  if (tab.summary) result.summary = tab.summary;
+  if (includeText && typeof tab.text === 'string') result.text = tab.text;
+  return result;
+}
+
+/** Local SQLite archive. Every occurrence keeps its original profile/window/tab identity. */
+export class Repository {
+  #db;
+  constructor({ dbPath } = {}) {
+    if (typeof dbPath !== 'string' || !dbPath) fail('dbPath is required');
+    if (dbPath !== ':memory:') mkdirSync(path.dirname(path.resolve(dbPath)), { recursive: true });
+    this.#db = new DatabaseSync(dbPath);
+    this.#db.exec(`PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=5000;
+      CREATE TABLE IF NOT EXISTS profiles (
+        id TEXT PRIMARY KEY, name TEXT NOT NULL, browser TEXT NOT NULL, directory TEXT NOT NULL,
+        createdAt INTEGER NOT NULL, lastSeenAt INTEGER NOT NULL, authHash TEXT
+      );
+      CREATE TABLE IF NOT EXISTS batches (
+        id TEXT PRIMARY KEY, profileId TEXT NOT NULL REFERENCES profiles(id), createdAt INTEGER NOT NULL,
+        profileName TEXT NOT NULL, browser TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS batch_order ON batches(createdAt DESC,id DESC);
+      CREATE INDEX IF NOT EXISTS batch_profile ON batches(profileId,createdAt DESC,id DESC);
+      CREATE TABLE IF NOT EXISTS windows (
+        batchId TEXT NOT NULL REFERENCES batches(id) ON DELETE CASCADE, id INTEGER NOT NULL,
+        position INTEGER NOT NULL, focused INTEGER NOT NULL,
+        PRIMARY KEY(batchId,id)
+      );
+      CREATE TABLE IF NOT EXISTS resources (key TEXT PRIMARY KEY, site TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS occurrences (
+        batchId TEXT NOT NULL, winId INTEGER NOT NULL, id INTEGER NOT NULL, position INTEGER NOT NULL,
+        resourceKey TEXT NOT NULL REFERENCES resources(key), url TEXT NOT NULL, title TEXT NOT NULL,
+        tabIndex INTEGER NOT NULL, pinned INTEGER NOT NULL, active INTEGER NOT NULL,
+        contentStatus TEXT, truncated INTEGER NOT NULL, hasText INTEGER NOT NULL, summary TEXT NOT NULL DEFAULT '', search TEXT NOT NULL,
+        PRIMARY KEY(batchId,winId,id), FOREIGN KEY(batchId,winId) REFERENCES windows(batchId,id) ON DELETE CASCADE
+      );
+      CREATE INDEX IF NOT EXISTS occurrence_resource ON occurrences(resourceKey);
+      CREATE TABLE IF NOT EXISTS bodies (
+        batchId TEXT NOT NULL, winId INTEGER NOT NULL, tabId INTEGER NOT NULL, text TEXT NOT NULL, search TEXT NOT NULL,
+        PRIMARY KEY(batchId,winId,tabId), FOREIGN KEY(batchId,winId,tabId) REFERENCES occurrences(batchId,winId,id) ON DELETE CASCADE
+      );`);
+  }
+  get db() { return this.#db; }
+  close() { this.#db.close(); }
+  #transaction(run) {
+    this.#db.exec('BEGIN IMMEDIATE');
+    try { const value = run(); this.#db.exec('COMMIT'); return value; }
+    catch (error) { this.#db.exec('ROLLBACK'); throw error; }
+  }
+  registerProfile(input) {
+    if (!input || typeof input !== 'object') fail('Profile is required');
+    const id = uuid(input.id), cleanName = name(input.name), folder = directory(input.directory);
+    if (!['Chrome', 'Edge'].includes(input.browser)) fail('Unsupported browser');
+    return this.#transaction(() => {
+      const old = this.#db.prepare('SELECT * FROM profiles WHERE id=?').get(id);
+      if (old && old.browser !== input.browser) fail('Profile browser cannot change', 409);
+      const now = Date.now();
+      if (old) this.#db.prepare('UPDATE profiles SET name=?,directory=?,lastSeenAt=? WHERE id=?').run(cleanName, folder, now, id);
+      else this.#db.prepare('INSERT INTO profiles(id,name,browser,directory,createdAt,lastSeenAt) VALUES(?,?,?,?,?,?)')
+        .run(id, cleanName, input.browser, folder, now, now);
+      return this.getProfile(id);
+    });
+  }
+  getProfile(id) { id = uuid(id); return publicProfile(this.#db.prepare('SELECT * FROM profiles WHERE id=?').get(id)); }
+  listProfiles() { return this.#db.prepare('SELECT * FROM profiles ORDER BY lastSeenAt DESC,id').all().map(publicProfile); }
+  touchProfile(id, now = Date.now()) {
+    id = uuid(id);
+    if (!integer(now) || now > 8.64e15) fail('Invalid heartbeat time');
+    return this.#db.prepare('UPDATE profiles SET lastSeenAt=? WHERE id=?').run(now,id).changes > 0;
+  }
+  setAuthHash(id, hash) {
+    id = uuid(id);
+    if (hash !== null && (typeof hash !== 'string' || !hash || hash.length > 1024)) fail('Invalid authentication hash');
+    if (!this.getProfile(id)) fail('Profile not found', 404);
+    this.#db.prepare('UPDATE profiles SET authHash=? WHERE id=?').run(hash, id);
+    return true;
+  }
+  getAuthHash(id) { id = uuid(id); return this.#db.prepare('SELECT authHash FROM profiles WHERE id=?').get(id)?.authHash ?? null; }
+  insertBatch(input) {
+    if (!input || typeof input !== 'object') fail('Batch is required');
+    input = { ...input, id: uuid(input.id), profileId: uuid(input.profileId) };
+    if (!integer(input.createdAt) || input.createdAt > 8.64e15 || !Array.isArray(input.windows) || !input.windows.length || input.windows.length > 100) fail('Invalid batch');
+    const profile = this.getProfile(input.profileId);
+    if (!profile) fail('Profile not found', 404);
+    if (input.browser !== undefined && input.browser !== profile.browser) fail('Batch browser mismatch');
+    const seenWindows = new Set();
+    let totalTabs = 0;
+    for (const win of input.windows) {
+      if (!win || !integer(win.id) || seenWindows.has(win.id) || !Array.isArray(win.tabs) || !win.tabs.length
+        || (win.focused !== undefined && typeof win.focused !== 'boolean')) fail('Invalid or duplicate window');
+      seenWindows.add(win.id);
+      totalTabs += win.tabs.length;
+      if (totalTabs > 2000) fail('A batch may contain at most 2000 tabs');
+      const seenTabs = new Set();
+      for (const tab of win.tabs) {
+        if (!tab || !integer(tab.id) || seenTabs.has(tab.id)) fail('Invalid or duplicate tab');
+        seenTabs.add(tab.id); webpage(tab.url);
+        if ((tab.title !== undefined && (typeof tab.title !== 'string' || tab.title.length > 10000))
+          || (tab.index !== undefined && !integer(tab.index))
+          || ['pinned', 'active', 'truncated'].some(field => tab[field] !== undefined && typeof tab[field] !== 'boolean')
+          || (tab.text !== undefined && (typeof tab.text !== 'string' || tab.text.length > 120000))
+          || (tab.contentStatus !== undefined && !['saved','skipped','discarded','unavailable'].includes(tab.contentStatus))) fail('Invalid tab fields');
+      }
+    }
+    return this.#transaction(() => {
+      if (this.#db.prepare('SELECT 1 FROM batches WHERE id=?').get(input.id)) fail('Batch ID already exists', 409);
+      this.#db.prepare('INSERT INTO batches VALUES(?,?,?,?,?)').run(input.id, profile.id, input.createdAt, profile.name, profile.browser);
+      const addWindow = this.#db.prepare('INSERT INTO windows VALUES(?,?,?,?)');
+      const addResource = this.#db.prepare('INSERT OR IGNORE INTO resources VALUES(?,?)');
+      const addTab = this.#db.prepare(`INSERT INTO occurrences(batchId,winId,id,position,resourceKey,url,title,tabIndex,pinned,active,
+        contentStatus,truncated,hasText,search) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
+      const addBody = this.#db.prepare('INSERT INTO bodies VALUES(?,?,?,?,?)');
+      input.windows.forEach((win, wi) => {
+        addWindow.run(input.id, win.id, wi, Number(Boolean(win.focused)));
+        win.tabs.forEach((tab, ti) => {
+          const key = pageKey(tab.url), site = siteKey(tab.url), title = tab.title ?? tab.url;
+          addResource.run(key, site);
+          addTab.run(input.id, win.id, tab.id, ti, key, tab.url, title, tab.index ?? ti,
+            Number(Boolean(tab.pinned)), Number(Boolean(tab.active)), tab.contentStatus ?? null,
+            Number(Boolean(tab.truncated)), Number(Boolean(tab.text)), normalize(`${title}\n${tab.url}\n${site}`));
+          if (tab.text !== undefined) addBody.run(input.id, win.id, tab.id, tab.text, normalize(tab.text));
+        });
+      });
+      this.#db.prepare('UPDATE profiles SET lastSeenAt=? WHERE id=?').run(Date.now(), profile.id);
+      return this.getBatch(input.id);
+    });
+  }
+  putBatch(input) { return this.insertBatch(input); }
+  getBatch(id, { includeText = false } = {}) {
+    id = uuid(id);
+    const row = this.#db.prepare('SELECT * FROM batches WHERE id=?').get(id);
+    if (!row) return null;
+    const batch = { ...row, windows: [] };
+    const sql = `SELECT o.*${includeText ? ',b.text' : ''} FROM occurrences o ${includeText
+      ? 'LEFT JOIN bodies b ON b.batchId=o.batchId AND b.winId=o.winId AND b.tabId=o.id' : ''}
+      WHERE o.batchId=? AND o.winId=? ORDER BY o.position`;
+    const tabs = this.#db.prepare(sql);
+    for (const win of this.#db.prepare('SELECT * FROM windows WHERE batchId=? ORDER BY position').all(id)) {
+      batch.windows.push({ id: win.id, focused: Boolean(win.focused), tabs: tabs.all(id,win.id).map(tab => publicTab(tab,includeText)) });
+    }
+    return batch;
+  }
+  listBatches({ profileId = '', limit = 50, cursor = '' } = {}) {
+    if (profileId) profileId = uuid(profileId);
+    if (!integer(limit) || limit < 1 || limit > 200) fail('limit must be between 1 and 200');
+    const clauses = [], values = [];
+    if (profileId) { clauses.push('profileId=?'); values.push(profileId); }
+    if (cursor) {
+      let decoded;
+      try { decoded = JSON.parse(Buffer.from(cursor,'base64url').toString()); } catch { fail('Invalid pagination cursor'); }
+      if (!Array.isArray(decoded) || decoded.length !== 2 || !integer(decoded[0])) fail('Invalid pagination cursor');
+      const cursorId = uuid(decoded[1]); clauses.push('(createdAt<? OR (createdAt=? AND id<?))'); values.push(decoded[0], decoded[0], cursorId);
+    }
+    const rows = this.#db.prepare(`SELECT id,createdAt FROM batches ${clauses.length ? `WHERE ${clauses.join(' AND ')}` : ''}
+      ORDER BY createdAt DESC,id DESC LIMIT ?`).all(...values,limit+1);
+    const more = rows.length > limit, selected = rows.slice(0,limit), last = selected.at(-1);
+    return { items: selected.map(row => this.getBatch(row.id)), nextCursor: more ? Buffer.from(JSON.stringify([last.createdAt,last.id])).toString('base64url') : null };
+  }
+  deleteBatch(id) {
+    id = uuid(id);
+    return this.#transaction(() => {
+      const deleted = this.#db.prepare('DELETE FROM batches WHERE id=?').run(id).changes > 0;
+      this.#db.exec('DELETE FROM resources WHERE NOT EXISTS(SELECT 1 FROM occurrences WHERE resourceKey=resources.key)');
+      return deleted;
+    });
+  }
+  getTab(batchId, winId, tabId, { includeText = true } = {}) {
+    batchId = uuid(batchId);
+    if (!integer(winId) || !integer(tabId)) fail('Invalid tab ID');
+    const row = this.#db.prepare(`SELECT o.*${includeText ? ',b.text' : ''} FROM occurrences o ${includeText
+      ? 'LEFT JOIN bodies b ON b.batchId=o.batchId AND b.winId=o.winId AND b.tabId=o.id' : ''}
+      WHERE o.batchId=? AND o.winId=? AND o.id=?`).get(batchId,winId,tabId);
+    return row ? publicTab(row,includeText) : null;
+  }
+  saveSummary(batchId, winId, tabId, summary) {
+    batchId = uuid(batchId);
+    if (!integer(winId) || !integer(tabId) || typeof summary !== 'string' || summary.length > 100000) fail('Invalid summary');
+    const tab = this.getTab(batchId,winId,tabId,{includeText:false});
+    if (!tab) return false;
+    const search = normalize(`${tab.title}\n${tab.url}\n${siteKey(tab.url)}\n${summary}`);
+    return this.#db.prepare('UPDATE occurrences SET summary=?,search=? WHERE batchId=? AND winId=? AND id=?').run(summary,search,batchId,winId,tabId).changes > 0;
+  }
+  library({ profileId = '', query = '', site = '' } = {}) {
+    if (profileId) profileId = uuid(profileId);
+    if (typeof query !== 'string' || query.length > 1000 || typeof site !== 'string' || site.length > 255) fail('Invalid library filter');
+    let keys;
+    for (const term of normalize(query).trim().split(/\s+/).filter(Boolean)) {
+      const matches = new Set(this.#db.prepare(`SELECT DISTINCT o.resourceKey FROM occurrences o JOIN batches a ON a.id=o.batchId
+        LEFT JOIN bodies b ON b.batchId=o.batchId AND b.winId=o.winId AND b.tabId=o.id
+        WHERE (?='' OR a.profileId=?) AND (?='' OR o.resourceKey IN (SELECT key FROM resources WHERE site=?))
+        AND (instr(o.search,?)>0 OR instr(b.search,?)>0)`)
+        .all(profileId,profileId,site,site,term,term).map(row => row.resourceKey));
+      keys = keys ? new Set([...keys].filter(key => matches.has(key))) : matches;
+      if (!keys.size) return buildLibrary([]);
+    }
+    const rows = this.#db.prepare(`SELECT id FROM batches ${profileId ? 'WHERE profileId=?' : ''} ORDER BY createdAt DESC,id DESC`).all(...(profileId ? [profileId] : []));
+    const batches = rows.map(row => this.getBatch(row.id));
+    if (keys) for (const batch of batches) for (const win of batch.windows) win.tabs = win.tabs.filter(tab => keys.has(pageKey(tab.url)));
+    return buildLibrary(batches,{site});
+  }
+  stats(options = {}) { const { counts, sites } = this.library(options); return { counts, sites }; }
+}

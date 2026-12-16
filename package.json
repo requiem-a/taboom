@@ -1,0 +1,14 @@
+{
+  "name": "taboom",
+  "version": "0.1.0",
+  "private": true,
+  "description": "本地优先的多 Profile 标签归档和查找工具",
+  "type": "module",
+  "scripts": {
+    "start": "node server/main.mjs",
+    "token": "node server/main.mjs token",
+    "test": "node --test",
+    "test:backend": "node --test tests/api.test.mjs tests/server-repository.test.mjs tests/commands.test.mjs tests/jobs.test.mjs tests/backend-client.test.mjs tests/backend-agent.test.mjs tests/main.test.mjs"
+  },
+  "engines": {"node": ">=22.22.0"}
+}

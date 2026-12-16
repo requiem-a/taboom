@@ -1,0 +1,240 @@
+"""Real Chromium-to-SQLite integration using disposable profiles and loopback fixtures.
+
+Run with Python Playwright installed. TABLOOM_CHROMIUM and TABLOOM_NODE may
+override executable discovery. No installed browser profile or model service is used.
+"""
+import json
+import os
+from pathlib import Path
+import shutil
+import socket
+import subprocess
+import tempfile
+import threading
+import time
+import urllib.error
+import urllib.request
+from contextlib import ExitStack
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+from playwright.sync_api import sync_playwright
+
+
+ROOT = Path(__file__).resolve().parents[1]
+EXTENSION_ID = "idmhanbmflcepmihpaclmdiaekddehhm"
+OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+def chromium_path():
+    explicit = os.environ.get("TABLOOM_CHROMIUM")
+    if explicit:
+        path = Path(explicit)
+        if not path.is_file():
+            raise RuntimeError("TABLOOM_CHROMIUM is not a file")
+        return path
+    cache = Path(os.environ.get("LOCALAPPDATA", str(Path.home() / ".cache"))) / "ms-playwright"
+    for directory in sorted(cache.glob("chromium-*"), reverse=True):
+        for suffix in ("chrome-win64/chrome.exe", "chrome-win/chrome.exe", "chrome-linux/chrome"):
+            path = directory / suffix
+            if path.is_file():
+                return path
+    for name in ("chromium", "chromium-browser", "google-chrome"):
+        found = shutil.which(name)
+        if found:
+            return Path(found)
+    raise RuntimeError("Set TABLOOM_CHROMIUM to a Chromium executable")
+
+
+class FixtureHandler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        draft = '<textarea aria-label="Draft"></textarea>' if self.path == "/draft" else ""
+        article = "原始网页正文，标签归档之后仍可检索。" * 50
+        content = f'<!doctype html><meta charset="utf-8"><title>Fixture {self.path}</title><main><h1>测试文章</h1><p>{article}</p></main>{draft}'.encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(content)))
+        self.end_headers()
+        self.wfile.write(content)
+
+    def log_message(self, *args):
+        pass
+
+
+def request(base, path, token=None, body=None, key=None):
+    headers = {}
+    if token:
+        headers["Authorization"] = "Bearer " + token
+    if key:
+        headers["Idempotency-Key"] = key
+    data = None
+    if body is not None:
+        headers["Content-Type"] = "application/json"
+        data = json.dumps(body).encode()
+    req = urllib.request.Request(base + path, data=data, headers=headers)
+    try:
+        with OPENER.open(req, timeout=10) as response:
+            return response.status, json.load(response)
+    except urllib.error.HTTPError as error:
+        return error.code, json.load(error)
+
+
+def command(base, credential, profile_id, kind, payload, key):
+    status, value = request(base, "/api/v1/commands", credential,
+                            {"profileId": profile_id, "type": kind, "payload": payload}, key)
+    assert status == 202, "Command was not accepted"
+    return value["data"]
+
+
+def await_command(base, credential, cmd, page):
+    polled = None
+    for _ in range(60):
+        polled = page.evaluate("async () => (await import('./backend-agent.js')).pollOnce()")
+        _, envelope = request(base, "/api/v1/commands/" + cmd["id"], credential)
+        value = envelope["data"]
+        if value["status"] in ("succeeded", "failed", "unknown", "cancelled"):
+            assert value["status"] == "succeeded", "Browser command did not succeed"
+            return value
+        time.sleep(0.15)
+    diagnostic = page.evaluate("async()=>{const m=await import('./backend-agent.js');const c=(await chrome.storage.local.get('backendAgent')).backendAgent;let h;try{h=await new (await import('./backend-client.js')).BackendClient(c).heartbeat()}catch(e){h={error:e.message}}return {agent:await m.agentStatus(),heartbeat:h,userAgent:navigator.userAgent}}")
+    raise AssertionError("Browser command timed out: " + json.dumps({"status": value["status"], "poll": polled, "diagnostic": diagnostic}, ensure_ascii=True))
+
+
+def webtabs(page):
+    return page.evaluate("async () => (await chrome.tabs.query({})).filter(t=>t.url?.startsWith('http://127.0.0.1:')).map(t=>({id:t.id,url:t.url,pinned:t.pinned,windowId:t.windowId})).sort((a,b)=>a.id-b.id)")
+
+
+def stop_process(process):
+    if process.poll() is not None:
+        return
+    process.terminate()
+    try:
+        process.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait(timeout=10)
+
+
+def main():
+    executable = chromium_path()
+    node = os.environ.get("TABLOOM_NODE") or shutil.which("node")
+    if not node:
+        raise RuntimeError("Node.js is required")
+    fixture = ThreadingHTTPServer(("127.0.0.1", 0), FixtureHandler)
+    threading.Thread(target=fixture.serve_forever, daemon=True).start()
+    fixture_url = f"http://127.0.0.1:{fixture.server_port}"
+    server = None
+    contexts = []
+    try:
+        with ExitStack() as cleanup:
+            temporary = cleanup.enter_context(tempfile.TemporaryDirectory(prefix="tabloom-backend-browser-"))
+            workspace = Path(temporary)
+            extension = workspace / "extension"
+            shutil.copytree(ROOT / "extension", extension)
+            manifest_file = extension / "manifest.json"
+            manifest = json.loads(manifest_file.read_text(encoding="utf-8"))
+            manifest["host_permissions"] = ["http://127.0.0.1/*"]
+            manifest_file.write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
+            with socket.socket() as listener:
+                listener.bind(("127.0.0.1", 0))
+                port = listener.getsockname()[1]
+            backend = f"http://127.0.0.1:{port}"
+            data_dir = workspace / "server-data"
+            server = subprocess.Popen([node, str(ROOT / "server/main.mjs"), "--data-dir", str(data_dir), "--port", str(port)],
+                                      cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            cleanup.callback(stop_process, server)
+            deadline = time.monotonic() + 20
+            while True:
+                try:
+                    if request(backend, "/health")[0] == 200:
+                        break
+                except (OSError, urllib.error.URLError):
+                    pass
+                if time.monotonic() > deadline or server.poll() is not None:
+                    raise RuntimeError("Disposable backend did not become ready")
+                time.sleep(0.1)
+            credential = (data_dir / "controller.token").read_text(encoding="utf-8").strip()
+            with sync_playwright() as playwright:
+                try:
+                    dashboards = []
+                    for name in ("ProfileA", "ProfileB"):
+                        context = playwright.chromium.launch_persistent_context(
+                            str(workspace / name), executable_path=str(executable), headless=True,
+                            args=[f"--disable-extensions-except={extension}", f"--load-extension={extension}", "--no-first-run", "--no-default-browser-check"],
+                        )
+                        contexts.append(context)
+                        page = context.new_page()
+                        page.goto(f"chrome-extension://{EXTENSION_ID}/index.html")
+                        page.evaluate("async settings => (await import('./backend-agent.js')).enrollAgent(settings)",
+                                      {"baseUrl": backend, "controllerToken": credential, "name": name})
+                        dashboards.append(page)
+                    a, b = dashboards
+                    me_a = a.evaluate("async()=> (await import('./store.js')).initProfile()")
+                    me_b = b.evaluate("async()=> (await import('./store.js')).initProfile()")
+                    assert me_a["id"] != me_b["id"], "Disposable profiles share an identity"
+                    # Duplicate article in two separate A windows, plus protected pin/draft pages.
+                    article = contexts[0].new_page()
+                    article.goto(fixture_url + "/article")
+                    pinned = contexts[0].new_page()
+                    pinned.goto(fixture_url + "/pinned")
+                    draft = contexts[0].new_page()
+                    draft.goto(fixture_url + "/draft")
+                    draft.locator("textarea").fill("unsaved-private-draft-marker")
+                    a.evaluate("async url => {const tab=(await chrome.tabs.query({})).find(t=>t.url===url);await chrome.tabs.update(tab.id,{pinned:true});}", fixture_url + "/pinned")
+                    a.evaluate("url => chrome.windows.create({url,focused:false})", fixture_url + "/article")
+                    b_article = contexts[1].new_page()
+                    b_article.goto(fixture_url + "/article")
+                    time.sleep(0.3)
+                    first = command(backend, credential, me_a["id"], "capture", {"close": True, "readText": True}, "a-save")
+                    captured_a = await_command(backend, credential, first, a)
+                    assert captured_a["result"]["closed"] == 2, "Unprotected article tabs were not closed"
+                    assert captured_a["result"]["kept"] == 2, "Pinned/draft tabs were not protected"
+                    assert sorted(tab["url"] for tab in webtabs(a)) == sorted([fixture_url + "/pinned", fixture_url + "/draft"])
+                    assert draft.locator("textarea").input_value() == "unsaved-private-draft-marker"
+                    batch_a_id = captured_a["result"]["batchId"]
+                    _, saved_a = request(backend, f"/api/v1/batches/{batch_a_id}?includeText=true", credential)
+                    saved_a = saved_a["data"]
+                    tabs_a = [tab for win in saved_a["windows"] for tab in win["tabs"]]
+                    assert saved_a["profileId"] == me_a["id"]
+                    assert len(saved_a["windows"]) == 2 and len(tabs_a) == 4
+                    assert all("原始网页正文" in tab.get("text", "") for tab in tabs_a)
+                    assert all("unsaved-private-draft-marker" not in tab.get("text", "") for tab in tabs_a)
+                    assert sum(tab["url"] == fixture_url + "/article" for tab in tabs_a) == 2
+                    second = command(backend, credential, me_b["id"], "capture", {"close": False, "readText": True}, "b-save")
+                    await_command(backend, credential, second, b)
+                    b_before = webtabs(b)
+                    _, stats = request(backend, "/api/v1/stats", credential)
+                    counts = stats["data"]["counts"]
+                    assert counts["profiles"] == 2 and counts["windows"] == 3 and counts["tabs"] == 5 and counts["pages"] == 3
+                    _, pages = request(backend, "/api/v1/pages", credential)
+                    duplicate = next(page for page in pages["data"]["items"] if page["url"] == fixture_url + "/article")
+                    assert len(duplicate["occurrences"]) == 3 and duplicate["windows"] == 3
+                    status, _ = request(backend, "/api/v1/commands", credential,
+                        {"profileId": me_b["id"], "type": "restore", "payload": {"batchId": batch_a_id}}, "wrong-restore")
+                    assert status == 409, "Cross-profile restore was accepted"
+                    b_token = b.evaluate("async()=> (await chrome.storage.local.get('backendAgent')).backendAgent.token")
+                    status, _ = request(backend, f"/api/v1/profiles/{me_a['id']}/commands/claim", b_token, {})
+                    assert status in (401, 403), "B credential could claim A commands"
+                    restore = command(backend, credential, me_a["id"], "restore", {"batchId": batch_a_id}, "a-restore")
+                    restored = await_command(backend, credential, restore, a)
+                    assert restored["result"]["opened"] == 4
+                    assert len(webtabs(a)) == 6
+                    assert sum(tab["url"] == fixture_url + "/article" for tab in webtabs(a)) == 2
+                    assert webtabs(b) == b_before, "Restore changed another Profile"
+                    print("PASS real Chromium backend flow: 2 disposable Profiles, 2 captures, 3 archived windows, 5 occurrences, 3 deduplicated pages, 4 restored tabs; pinned/draft protection and cross-Profile rejection verified.")
+                    print("No actual user profiles, helper wake calls, or model calls were used. Chrome-compatible Chromium tested; Edge executable not tested.")
+                finally:
+                    for context in reversed(contexts):
+                        context.close()
+                    contexts.clear()
+                    server.terminate()
+                    server.wait(timeout=10)
+                    server = None
+    finally:
+        if server is not None:
+            stop_process(server)
+        fixture.shutdown()
+        fixture.server_close()
+
+
+if __name__ == "__main__":
+    main()

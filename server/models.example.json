@@ -1,0 +1,15 @@
+[
+  {
+    "id": "local",
+    "provider": "ollama",
+    "endpoint": "http://localhost:11434/api/chat",
+    "model": "YOUR_INSTALLED_MODEL"
+  },
+  {
+    "id": "remote",
+    "provider": "openai",
+    "endpoint": "https://YOUR_PROVIDER/v1/chat/completions",
+    "model": "YOUR_MODEL",
+    "apiKeyEnv": "TABLOOM_MODEL_API_KEY"
+  }
+]

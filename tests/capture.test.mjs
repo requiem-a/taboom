@@ -1,0 +1,219 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { browserName, capture, listWindows, restoreWindows } from '../extension/capture.js';
+import { extractPage } from '../extension/extractor.js';
+
+const makeTab = (id, changes = {}) => ({ id, windowId: 1, index: id - 1, url: `https://example.com/${id}`, title: `Page ${id}`, active: id === 1, pinned: false, audible: false, discarded: false, ...changes });
+
+function install(tabs = [makeTab(1)], page = () => ({})) {
+  const state = { tabs: new Map(tabs.map((tab) => [tab.id, { ...tab }])), removed: [], inspected: [], events: [], writes: [] };
+  globalThis.chrome = {
+    windows: {
+      getAll: async () => [{ id: 1, focused: true, type: 'normal', tabs: [...state.tabs.values()] }],
+      create: async (options) => {
+        state.events.push(['window', options]);
+        return { id: 20, tabs: options.url.map((url, i) => ({ id: 100 + i, url, index: i })) };
+      }
+    },
+    tabs: {
+      get: async (id) => { if (!state.tabs.has(id)) throw new Error('Gone'); return { ...state.tabs.get(id) }; },
+      remove: async (id) => { state.events.push(['close', id]); state.removed.push(id); state.tabs.delete(id); },
+      update: async (id, options) => { state.events.push(['update', id, options]); },
+      query: async () => []
+    },
+    scripting: {
+      executeScript: async (options) => {
+        state.inspected.push(options.target.tabId);
+        const tab = state.tabs.get(options.target.tabId);
+        const result = await page(tab, options, state);
+        return [{ documentId: `doc-${tab.id}`, result: { url: tab.url, documentKey: `time-${tab.id}`, text: '网页正文', hasDraft: false, ...result } }];
+      }
+    }
+  };
+  return state;
+}
+
+test('listWindows includes only normal, non-private web pages in tab order', async () => {
+  install();
+  chrome.windows.getAll = async (options) => {
+    assert.deepEqual(options, { populate: true, windowTypes: ['normal'] });
+    return [
+      { id: 1, type: 'normal', focused: true, tabs: [makeTab(2), makeTab(1), makeTab(3, { url: 'chrome://settings' }), makeTab(4, { incognito: true }), makeTab(5, { url: 'chrome-extension://self/index.html' }), makeTab(6, { url: 'https://user:secret@example.com/' })] },
+      { id: 2, type: 'popup', tabs: [makeTab(8)] },
+      { id: 3, type: 'normal', incognito: true, tabs: [makeTab(9)] }
+    ];
+  };
+  const windows = await listWindows();
+  assert.equal(windows.length, 1);
+  assert.deepEqual(windows[0].tabs.map((tab) => tab.id), [1, 2]);
+  assert.equal(windows[0].focused, true);
+  assert.ok(['Chrome', 'Edge'].includes(browserName()));
+});
+
+test('all selected pages are committed before any close, duplicates remain as occurrences', async () => {
+  const state = install([makeTab(1), makeTab(2, { url: 'https://example.com/1' })]);
+  const windows = await listWindows();
+  const progress = [];
+  const result = await capture(windows, { close: true, readText: true, onProgress: (...args) => progress.push(args), commit: async (batch) => {
+    assert.deepEqual(state.removed, []);
+    assert.equal(batch.windows[0].tabs.length, 2);
+    assert.equal(batch.windows[0].tabs[0].text, '网页正文');
+    state.events.push(['commit']);
+  } });
+  assert.equal(state.events[0][0], 'commit');
+  assert.equal(result.closed, 2);
+  assert.equal(result.kept, 0);
+  assert.equal(result.skipped, 0);
+  assert.equal(result.batch.windows[0].tabs.length, 2);
+  assert.deepEqual(progress.at(-1), [2, 2]);
+});
+
+test('failed persistence never closes any tab', async () => {
+  const state = install();
+  await assert.rejects(capture(await listWindows(), { close: true, commit: async () => { throw new Error('Disk full'); } }), /Disk full/);
+  assert.deepEqual(state.removed, []);
+  await assert.rejects(capture(await listWindows()), /commit/);
+});
+
+test('only explicitly selected tabs are archived, missing or changed pages are skipped', async () => {
+  const state = install([makeTab(1), makeTab(2), makeTab(3)]);
+  const selected = await listWindows();
+  selected[0].tabs = selected[0].tabs.filter((tab) => tab.id !== 3);
+  state.tabs.get(1).url = 'https://example.com/new';
+  state.tabs.delete(2);
+  let committed = false;
+  const result = await capture(selected, { close: true, commit: async () => { committed = true; } });
+  assert.equal(result.skipped, 2);
+  assert.equal(result.batch.windows.length, 0);
+  assert.equal(committed, false);
+  assert.ok(state.tabs.has(3));
+  assert.deepEqual(state.removed, []);
+});
+
+test('pinned, audible, unreadable, and draft pages are saved and kept open', async () => {
+  const state = install([makeTab(1, { pinned: true }), makeTab(2, { audible: true }), makeTab(3), makeTab(4)], (tab) => {
+    if (tab.id === 3) throw new Error('Host permission absent');
+    return { hasDraft: tab.id === 4 };
+  });
+  const result = await capture(await listWindows(), { close: true, readText: false, commit: async () => {} });
+  assert.equal(result.closed, 0);
+  assert.equal(result.kept, 4);
+  assert.deepEqual(result.batch.windows[0].tabs.map((tab) => tab.protectedReason), ['pinned', 'audible', 'unreadable', 'draft']);
+  assert.deepEqual(state.removed, []);
+});
+
+test('navigation, a new draft, or a new document after commit prevents closing', async () => {
+  let committed = false;
+  const state = install([makeTab(1), makeTab(2), makeTab(3), makeTab(4)], (tab, options) => {
+    if (committed && tab.id === 2) return { hasDraft: true };
+    if (committed && tab.id === 3) return { documentKey: 'different-document' };
+    if (committed) assert.deepEqual(options.target.documentIds, [`doc-${tab.id}`]);
+    return {};
+  });
+  const result = await capture(await listWindows(), { close: true, commit: async () => {
+    committed = true;
+    state.tabs.get(1).url = 'https://example.com/navigation';
+    state.tabs.set(5, makeTab(5));
+  } });
+  assert.equal(result.closed, 1);
+  assert.equal(result.kept, 3);
+  assert.deepEqual(state.removed, [4]);
+  assert.ok(state.tabs.has(5));
+});
+
+test('discarded pages are archived without waking or inspecting them', async () => {
+  const state = install([makeTab(1, { discarded: true })]);
+  const result = await capture(await listWindows(), { close: true, readText: true, commit: async () => {} });
+  assert.equal(result.closed, 1);
+  assert.equal(result.batch.windows[0].tabs[0].contentStatus, 'discarded');
+  assert.deepEqual(state.inspected, []);
+});
+
+test('capture uses bounded extraction concurrency and survives progress callback errors', async () => {
+  let active = 0;
+  let maximum = 0;
+  install(Array.from({ length: 8 }, (_, i) => makeTab(i + 1)), async () => {
+    maximum = Math.max(maximum, ++active);
+    await new Promise((resolve) => setTimeout(resolve, 4));
+    active--;
+    return {};
+  });
+  const result = await capture(await listWindows(), { readText: true, commit: async () => {}, onProgress: () => { throw new Error('Render error'); } });
+  assert.ok(maximum > 1 && maximum <= 3);
+  assert.equal(result.kept, 8);
+  assert.equal(result.closed, 0);
+});
+
+test('restore blocks special protocols and restores tab order, pinning and active tab', async () => {
+  const state = install();
+  const count = await restoreWindows([{ focused: true, tabs: [
+    { url: 'https://example.com/b', index: 2, active: true },
+    { url: 'javascript:alert(1)', index: 0 },
+    { url: 'https://example.com/a', index: 1, pinned: true },
+    { url: 'https://user:secret@example.com/', index: 3 },
+    { url: 'file:///secret', index: 3 }
+  ] }]);
+  assert.equal(count, 2);
+  assert.deepEqual(state.events, [
+    ['window', { url: ['https://example.com/a', 'https://example.com/b'], focused: true, type: 'normal' }],
+    ['update', 100, { pinned: true }],
+    ['update', 101, { active: true }]
+  ]);
+});
+
+test('URL-only save does not execute scripts or require website permission', async () => {
+  const state = install();
+  delete chrome.scripting;
+  const result = await capture(await listWindows(), { commit: async () => {} });
+  assert.equal(result.kept, 1);
+  assert.equal(result.batch.windows[0].tabs[0].protectedReason, '');
+  assert.equal(result.batch.windows[0].tabs[0].contentStatus, 'skipped');
+  assert.deepEqual(state.inspected, []);
+});
+
+test('requested text that is empty or unavailable is saved as URL and kept open', async () => {
+  const state = install([makeTab(1), makeTab(2)], (tab) => {
+    if (tab.id === 2) throw new Error('Extraction failed');
+    return { text: '  \n  ' };
+  });
+  const result = await capture(await listWindows(), { close: true, readText: true, commit: async () => {} });
+  assert.equal(result.kept, 2);
+  assert.equal(result.closed, 0);
+  assert.deepEqual(result.batch.windows[0].tabs.map((tab) => [tab.contentStatus, tab.protectedReason]), [['unavailable', 'unreadable'], ['unavailable', 'unreadable']]);
+  assert.deepEqual(state.removed, []);
+});
+
+test('credential URLs cannot be captured through a manually supplied snapshot', async () => {
+  const state = install([makeTab(1, { url: 'https://user@example.com/' })]);
+  const result = await capture([{ id: 1, tabs: [makeTab(1, { url: 'https://user@example.com/' })] }], { close: true, commit: async () => { throw new Error('Should not commit'); } });
+  assert.equal(result.batch.windows.length, 0);
+  assert.deepEqual(state.inspected, []);
+  assert.deepEqual(state.removed, []);
+});
+
+test('editable roots and editor ancestors never contribute saved text', () => {
+  globalThis.location = { href: 'https://example.com/editor' };
+  const editable = { textContent: 'Private editor draft', isContentEditable: true, matches: () => true, closest: () => editable };
+  globalThis.document = {
+    title: 'Editor', body: editable, designMode: 'off',
+    querySelectorAll: (selector) => selector.startsWith('input') ? [editable] : [editable],
+    querySelector: () => editable
+  };
+  const result = extractPage({ readText: true });
+  assert.equal(result.hasDraft, true);
+  assert.equal(result.text, '');
+  delete globalThis.document;
+  delete globalThis.location;
+});
+
+test('designMode editors and non-empty textareas are detected as drafts', () => {
+  globalThis.location = { href: 'https://example.com/editor' };
+  const textarea = { tagName: 'TEXTAREA', type: 'textarea', value: 'Loaded draft', defaultValue: 'Loaded draft', matches: () => false };
+  globalThis.document = { title: 'Editor', querySelectorAll: () => [textarea] };
+  assert.equal(extractPage().hasDraft, true);
+  document.querySelectorAll = () => [];
+  document.designMode = 'on';
+  assert.equal(extractPage().hasDraft, true);
+  delete globalThis.document;
+  delete globalThis.location;
+});

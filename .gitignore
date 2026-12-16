@@ -1,0 +1,14 @@
+.tabloom-data/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+controller.token
+models.local.json
+node_modules/
+__pycache__/
+*.log
+dist/
+.vite/
+.env
+.env.local
+.DS_Store
