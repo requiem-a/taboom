@@ -430,13 +430,13 @@ export const SPAWN_TAB_POOL: Array<{
     ramMb: 410
   },
   {
-    title: 'GitHub · ytzzjx/taboom 源码与 API 交接文档',
-    url: 'https://github.com/ytzzjx/taboom',
+    title: 'GitHub · requiem-a/taboom 源码与 API 交接文档',
+    url: 'https://github.com/requiem-a/taboom',
     ramMb: 255
   },
   {
     title: 'Kaivou 正文提取算法 MIT 上游许可说明',
-    url: 'https://github.com/ytzzjx/taboom/blob/main/extension/upstream-license.txt',
+    url: 'https://github.com/requiem-a/taboom/blob/main/extension/upstream-license.txt',
     ramMb: 195
   },
   {

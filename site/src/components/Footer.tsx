@@ -28,16 +28,16 @@ export function Footer() {
               REPOSITORY &amp; DOCS
             </div>
             <div className="footer__links">
-              <a href="https://github.com/ytzzjx/taboom" target="_blank" rel="noreferrer" style={{ display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
-                GitHub · ytzzjx/taboom <ArrowUpRight size={13} />
+              <a href="https://github.com/requiem-a/taboom" target="_blank" rel="noreferrer" style={{ display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
+                GitHub · requiem-a/taboom <ArrowUpRight size={13} />
               </a>
-              <a href="https://github.com/ytzzjx/taboom/blob/main/docs/API.md" target="_blank" rel="noreferrer">
+              <a href="https://github.com/requiem-a/taboom/blob/main/docs/API.md" target="_blank" rel="noreferrer">
                 API 接入文档（docs/API.md）
               </a>
-              <a href="https://github.com/ytzzjx/taboom/blob/main/server/openapi.json" target="_blank" rel="noreferrer">
+              <a href="https://github.com/requiem-a/taboom/blob/main/server/openapi.json" target="_blank" rel="noreferrer">
                 OpenAPI 3.1 机器可读契约
               </a>
-              <a href="https://github.com/ytzzjx/taboom/blob/main/docs/VALIDATION.md" target="_blank" rel="noreferrer">
+              <a href="https://github.com/requiem-a/taboom/blob/main/docs/VALIDATION.md" target="_blank" rel="noreferrer">
                 后端验证记录（docs/VALIDATION.md）
               </a>
             </div>

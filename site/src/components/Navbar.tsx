@@ -64,7 +64,7 @@ export function Navbar() {
 
         <div className="nav__actions">
           <a
-            href="https://github.com/ytzzjx/taboom"
+            href="https://github.com/requiem-a/taboom"
             target="_blank"
             rel="noreferrer"
             className="btn btn--ghost btn--sm"
@@ -103,7 +103,7 @@ export function Navbar() {
           ))}
           <div style={{ display: 'flex', gap: '10px', paddingTop: '8px' }}>
             <a
-              href="https://github.com/ytzzjx/taboom"
+              href="https://github.com/requiem-a/taboom"
               target="_blank"
               rel="noreferrer"
               className="btn btn--vellum btn--sm"
