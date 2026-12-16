@@ -1,0 +1,40 @@
+:root {
+  /* Palette — Warm Archival Lab */
+  --paper: #F4F1EA;
+  --paper-deep: #EAE4D7;
+  --vellum: #FCFBF8;
+  --spruce: #0F2620;
+  --spruce-soft: #17362E;
+  --ink: #14221E;
+  --ink-muted: #586963;
+  --ink-faint: #7A8A84;
+  --leaf: #235347;
+  --leaf-soft: rgba(35, 83, 71, 0.10);
+  --vermilion: #D95D39;
+  --vermilion-deep: #B84423;
+  --vermilion-soft: rgba(217, 93, 57, 0.11);
+  --brass: #B8802E;
+  --brass-soft: rgba(184, 128, 46, 0.13);
+
+  /* Architectural Hairlines */
+  --line: rgba(15, 38, 32, 0.15);
+  --line-strong: rgba(15, 38, 32, 0.32);
+  --line-dark: rgba(244, 241, 234, 0.16);
+
+  /* Typography */
+  --font-display: "Fraunces", "Noto Serif SC", Georgia, serif;
+  --font-body: "Plus Jakarta Sans", "Noto Sans SC", "Microsoft YaHei", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* Elevation & Radius */
+  --radius-xs: 3px;
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --shadow-card: 0 1px 0 rgba(15, 38, 32, 0.06), 0 14px 34px -22px rgba(15, 38, 32, 0.22);
+  --shadow-elevated: 0 2px 0 rgba(15, 38, 32, 0.08), 0 24px 52px -26px rgba(15, 38, 32, 0.28);
+
+  /* Layout Rhythm */
+  --container-max: 1260px;
+  --gutter: clamp(18px, 3vw, 40px);
+  --section-pad: clamp(64px, 7.5vw, 108px);
+}
