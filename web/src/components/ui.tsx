@@ -16,29 +16,21 @@ import {
 import type { BrowserType, CommandStatus, SummaryJobStatus } from '../types/api';
 import { getProfilePresence } from '../utils/format';
 
-export function BrandMark({ size = 34 }: { size?: number }) {
+export function BrandMark({ size = 36 }: { size?: number }) {
   return (
-    <svg
+    <img
+      src="/logo.png"
       width={size}
       height={size}
-      viewBox="0 0 36 36"
-      fill="none"
-      aria-hidden="true"
-      style={{ flexShrink: 0 }}
-    >
-      <rect
-        width="36"
-        height="36"
-        rx="8"
-        fill="#17382F"
-        stroke="rgba(244,241,234,0.18)"
-        strokeWidth="1"
-      />
-      <rect x="7" y="8.5" width="22" height="4.8" rx="1.8" fill="#F4F1EA" fillOpacity="0.26" />
-      <rect x="7" y="15.6" width="22" height="4.8" rx="1.8" fill="#F4F1EA" fillOpacity="0.58" />
-      <rect x="7" y="22.7" width="14.5" height="4.8" rx="1.8" fill="#F4F1EA" />
-      <circle cx="26.2" cy="25.1" r="3.4" fill="#D95D39" />
-    </svg>
+      alt="TabOOM"
+      style={{
+        width: size,
+        height: size,
+        objectFit: 'contain',
+        flexShrink: 0,
+        display: 'block',
+      }}
+    />
   );
 }
 

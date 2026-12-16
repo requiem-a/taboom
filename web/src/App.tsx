@@ -224,7 +224,7 @@ export function App() {
 
       <aside className={`sidebar ${mobileNavOpen ? 'open' : ''}`} aria-label="主导航栏">
         <div className="sidebar-brand">
-          <BrandMark size={34} />
+          <BrandMark size={38} />
           <div className="sidebar-brand-text">
             <span className="sidebar-brand-title">TabOOM</span>
             <span className="sidebar-brand-sub">Archival Controller</span>

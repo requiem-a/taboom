@@ -8,7 +8,7 @@ export function Footer() {
         <div className="footer__grid">
           <div>
             <div style={{ display: 'flex', alignItems: 'center', gap: '11px', marginBottom: '12px' }}>
-              <TaboomEmblem size={32} />
+              <TaboomEmblem size={32} onDark />
               <div>
                 <div className="display" style={{ fontSize: '20px', fontWeight: 700, color: '#FCFBF8' }}>
                   TabOOM
