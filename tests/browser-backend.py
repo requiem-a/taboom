@@ -163,9 +163,14 @@ def main():
                         )
                         contexts.append(context)
                         page = context.new_page()
-                        page.goto(f"chrome-extension://{EXTENSION_ID}/index.html")
-                        page.evaluate("async settings => (await import('./backend-agent.js')).enrollAgent(settings)",
-                                      {"baseUrl": backend, "controllerToken": credential, "name": name})
+                        page.goto(f"chrome-extension://{EXTENSION_ID}/options.html")
+                        page.wait_for_selector('button[type=submit]:enabled')
+                        page.locator('#name').fill(name)
+                        page.locator('#port').fill(str(port))
+                        page.locator('#token').fill(credential)
+                        page.locator('button[type=submit]').click()
+                        page.locator('#status').filter(has_text='已登记').wait_for(timeout=8000)
+                        assert page.locator('#token').input_value() == ''
                         dashboards.append(page)
                     a, b = dashboards
                     me_a = a.evaluate("async()=> (await import('./store.js')).initProfile()")
@@ -198,6 +203,12 @@ def main():
                     assert len(saved_a["windows"]) == 2 and len(tabs_a) == 4
                     assert all("原始网页正文" in tab.get("text", "") for tab in tabs_a)
                     assert all("unsaved-private-draft-marker" not in tab.get("text", "") for tab in tabs_a)
+                    with a.expect_download() as download:
+                        a.locator("#export").click()
+                    exported = json.loads(download.value.path().read_text(encoding="utf-8"))
+                    assert exported["format"] == "tabloom-1"
+                    assert [batch["id"] for batch in exported["batches"]] == [batch_a_id]
+                    assert credential not in json.dumps(exported)
                     assert sum(tab["url"] == fixture_url + "/article" for tab in tabs_a) == 2
                     second = command(backend, credential, me_b["id"], "capture", {"close": False, "readText": True}, "b-save")
                     await_command(backend, credential, second, b)
@@ -217,11 +228,13 @@ def main():
                     restore = command(backend, credential, me_a["id"], "restore", {"batchId": batch_a_id}, "a-restore")
                     restored = await_command(backend, credential, restore, a)
                     assert restored["result"]["opened"] == 4
+                    a.wait_for_function("async () => (await chrome.tabs.query({})).filter(t=>t.url?.startsWith('http://127.0.0.1:')).length === 6", timeout=5000)
                     assert len(webtabs(a)) == 6
                     assert sum(tab["url"] == fixture_url + "/article" for tab in webtabs(a)) == 2
                     assert webtabs(b) == b_before, "Restore changed another Profile"
                     print("PASS real Chromium backend flow: 2 disposable Profiles, 2 captures, 3 archived windows, 5 occurrences, 3 deduplicated pages, 4 restored tabs; pinned/draft protection and cross-Profile rejection verified.")
-                    print("No actual user profiles, helper wake calls, or model calls were used. Chrome-compatible Chromium tested; Edge executable not tested.")
+                    browser_name="Microsoft Edge" if "msedge" in executable.name.lower() else "Chrome-compatible Chromium"
+                    print(f"No actual user profiles, helper wake calls, or model calls were used. Browser tested: {browser_name}.")
                 finally:
                     for context in reversed(contexts):
                         context.close()

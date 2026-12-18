@@ -3,6 +3,8 @@ import {
   AlertTriangle,
   ArrowUpRight,
   BookOpenText,
+  ChevronsLeft,
+  ChevronsRight,
   ExternalLink,
   FileText,
   Loader2,
@@ -11,16 +13,10 @@ import {
   Scissors,
   Sparkles,
   TerminalSquare,
+  X,
 } from 'lucide-react';
-import type {
-  BrowserType,
-  ContentStatus,
-  Excerpt,
-  Model,
-  SummaryJob,
-  Tab,
-} from '../types/api';
-import type { ViewContext } from '../types/views';
+import type { ContentStatus, Excerpt, Model, SummaryJob, Tab } from '../types/api';
+import type { TabInspectorTarget, ViewContext } from '../types/views';
 import {
   formatLocalDateTime,
   formatNumber,
@@ -30,41 +26,26 @@ import {
   humanizeApiError,
   shortId,
 } from '../utils/format';
-import { BrowserBadge, ConfirmDialog, CopyButton, Drawer, StatusBadge } from './ui';
-
-export interface TabInspectorTarget {
-  batchId: string;
-  windowId: number;
-  tabId: number;
-  profileId: string;
-  profileName: string;
-  browser: BrowserType;
-  url: string;
-  title: string;
-  createdAt: number;
-  index?: number;
-  pinned: boolean;
-  active: boolean;
-  hasText: boolean;
-  truncated?: boolean;
-  contentStatus?: ContentStatus;
-  summary?: string;
-}
+import { BrowserBadge, ConfirmDialog, CopyButton, SiteGlyph, StatusBadge } from './ui';
 
 const CONTENT_STATUS_META: Record<ContentStatus, { label: string; className: string }> = {
-  saved: { label: '正文已存', className: 'badge-mint' },
+  saved: { label: '正文已存', className: 'badge-emerald' },
   skipped: { label: '已跳过读取', className: 'badge-neutral' },
-  discarded: { label: '休眠未读取', className: 'badge-brass' },
-  unavailable: { label: '页面不可读', className: 'badge-signal' },
+  discarded: { label: '休眠未读取', className: 'badge-amber' },
+  unavailable: { label: '页面不可读', className: 'badge-orange' },
 };
 
-export function TabInspectorDrawer({
+export function RightInspectorDock({
+  open,
+  onToggleOpen,
   target,
-  onClose,
+  onClearTarget,
   ctx,
 }: {
+  open: boolean;
+  onToggleOpen: () => void;
   target: TabInspectorTarget | null;
-  onClose: () => void;
+  onClearTarget: () => void;
   ctx: ViewContext;
 }) {
   const [metaLoading, setMetaLoading] = useState(false);
@@ -134,7 +115,6 @@ export function TabInspectorDrawer({
 
   useEffect(() => {
     if (!summaryOpen || modelsLoaded || !target) return;
-
     let active = true;
     setModelsLoading(true);
     setModelsError(null);
@@ -145,7 +125,9 @@ export function TabInspectorDrawer({
         setModels(list);
         setModelsLoaded(true);
         if (list.length > 0) {
-          setSelectedModelId((prev) => (prev && list.some((m) => m.id === prev) ? prev : list[0].id));
+          setSelectedModelId((prev) =>
+            prev && list.some((m) => m.id === prev) ? prev : list[0].id
+          );
         }
       } catch (err) {
         if (!active) return;
@@ -167,7 +149,7 @@ export function TabInspectorDrawer({
     setSelectedModelId('');
   }, [ctx.client]);
 
-  const effectiveTitle = tabMeta?.title || target?.title || target?.url || '未命名标签页';
+  const effectiveTitle = tabMeta?.title || target?.title || target?.url || '未命名网页';
   const effectiveUrl = tabMeta?.url || target?.url || '';
   const effectiveHasText = tabMeta ? tabMeta.hasText : Boolean(target?.hasText);
   const effectiveTruncated = tabMeta ? tabMeta.truncated : Boolean(target?.truncated);
@@ -230,6 +212,7 @@ export function TabInspectorDrawer({
         modelId: selectedModelId,
       });
       setCreatedJob(job);
+      ctx.bumpDataEpoch();
       ctx.toast.success(
         '已创建 AI 摘要任务',
         `模型 ${job.modelId} · 任务 ${shortId(job.id)} 已入队`
@@ -257,9 +240,10 @@ export function TabInspectorDrawer({
       });
       setRestoredCommandId(cmd.id);
       setRestoreConfirmOpen(false);
+      ctx.bumpDataEpoch();
       ctx.toast.success(
-        '已派发标签恢复命令',
-        `目标配置：${target.browser} · ${target.profileName}（命令 ${shortId(cmd.id)}）`
+        '已派发原 Profile 恢复命令',
+        `${target.browser} · ${target.profileName}（命令 ${shortId(cmd.id)}）`
       );
     } catch (err) {
       const { title, detail } = humanizeApiError(err);
@@ -274,502 +258,470 @@ export function TabInspectorDrawer({
 
   return (
     <>
-      <Drawer
-        open={Boolean(target)}
-        onClose={onClose}
-        title={effectiveTitle}
-        subtitle={urlParts.display}
-        headerActions={
-          target ? (
-            <>
-              <CopyButton value={effectiveUrl} label="复制链接" />
-              <a
-                href={effectiveUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="btn btn-ghost btn-icon"
-                title="在当前浏览器新标签打开链接"
-                aria-label="在新标签打开链接"
-              >
-                <ExternalLink size={15} />
-              </a>
-            </>
-          ) : null
-        }
-      >
-        {target ? (
-          <>
-            {/* Metadata & Origin Profile Card */}
-            <section className="card card-padded stack-sm">
-              <div className="row-between" style={{ flexWrap: 'wrap' }}>
-                <div className="row-wrap">
-                  <BrowserBadge browser={target.browser} />
-                  <strong style={{ fontSize: 13.5 }}>{target.profileName}</strong>
-                  <span className="mono-pill" title={`批次 ID: ${target.batchId}`}>
-                    批次 {shortId(target.batchId)}
-                  </span>
-                  <span className="mono-pill">
-                    W{target.windowId} · T{target.tabId}
-                    {effectiveIndex !== undefined ? ` · #${effectiveIndex + 1}` : ''}
-                  </span>
-                </div>
-                {metaLoading ? (
-                  <span className="row text-xs text-muted">
-                    <Loader2 size={12} className="spin" />
-                    同步元数据…
-                  </span>
-                ) : null}
-              </div>
-
-              <div className="row-wrap text-xs text-secondary">
-                <span title={formatUtcDateTime(target.createdAt)}>
-                  归档于 {formatLocalDateTime(target.createdAt)}（{formatRelativeTime(target.createdAt)}）
-                </span>
-                <span>·</span>
-                <span className="mono">{formatUtcDateTime(target.createdAt)}</span>
-              </div>
-
-              <div className="row-wrap">
-                {effectivePinned ? (
-                  <span className="badge badge-brass">
-                    <Pin size={11} />
-                    <span>已固定</span>
-                  </span>
-                ) : null}
-                {effectiveActive ? <span className="badge badge-mint">窗口活动标签</span> : null}
-                {effectiveContentStatus ? (
-                  <span className={`badge ${CONTENT_STATUS_META[effectiveContentStatus].className}`}>
-                    {CONTENT_STATUS_META[effectiveContentStatus].label}
-                  </span>
+      <aside className="inspector-dock" aria-label="网页详情检查面板">
+        {open ? (
+          <div className="inspector-panel">
+            <div className="inspector-header">
+              <div className="row" style={{ gap: 10, minWidth: 0, flex: 1 }}>
+                {target ? (
+                  <SiteGlyph site={urlParts.host} size="md" />
                 ) : (
-                  <span className={`badge ${effectiveHasText ? 'badge-mint' : 'badge-neutral'}`}>
-                    {effectiveHasText ? '已保存正文' : '无保存正文'}
+                  <span
+                    className="site-glyph"
+                    style={{ background: 'var(--blue-50)', color: 'var(--accent-primary)' }}
+                  >
+                    <FileText size={16} />
                   </span>
                 )}
-                {effectiveTruncated ? (
-                  <span className="badge badge-signal">正文已截断</span>
-                ) : null}
-              </div>
-
-              {metaError ? (
-                <div className="callout callout-danger text-xs">
-                  <AlertTriangle size={14} style={{ flexShrink: 0, marginTop: 2 }} />
-                  <span>获取标签最新元数据时出错：{metaError}</span>
+                <div style={{ minWidth: 0, flex: 1 }}>
+                  <div
+                    className="truncate"
+                    style={{
+                      fontFamily: 'var(--font-display)',
+                      fontSize: 14.5,
+                      fontWeight: 700,
+                      color: 'var(--ink-primary)',
+                    }}
+                    title={target ? effectiveTitle : '网页详情'}
+                  >
+                    {target ? effectiveTitle : '网页详情'}
+                  </div>
+                  <div
+                    className="mono text-xs text-muted truncate"
+                    title={target ? effectiveUrl : '按需检视正文、本机摘录与 AI 摘要'}
+                  >
+                    {target ? urlParts.display : '点击任意网页卡片即可在此展开详情'}
+                  </div>
                 </div>
-              ) : null}
-
-              <hr className="divider" />
-
-              <div className="row-between" style={{ flexWrap: 'wrap' }}>
-                <div className="text-xs text-muted">
-                  恢复命令仅作用于原配置（{target.browser} · {target.profileName}），按已存 ID 派发。
-                </div>
-                <button
-                  type="button"
-                  className="btn btn-primary btn-sm"
-                  onClick={() => setRestoreConfirmOpen(true)}
-                >
-                  <RotateCcw size={14} />
-                  <span>恢复此标签至原 Profile</span>
-                </button>
               </div>
-
-              {restoredCommandId ? (
-                <div className="callout callout-mint">
-                  <TerminalSquare size={15} style={{ flexShrink: 0, marginTop: 2 }} />
-                  <div className="row-between" style={{ flex: 1, flexWrap: 'wrap' }}>
-                    <div>
-                      <strong>恢复命令已入队</strong>（<span className="mono">{shortId(restoredCommandId)}</span>）。
-                      请在命令中心观察执行状态。
-                    </div>
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-xs"
-                      onClick={() => {
-                        onClose();
-                        ctx.navigate('commands');
-                      }}
+              <div className="row" style={{ gap: 4, flexShrink: 0 }}>
+                {target ? (
+                  <>
+                    <CopyButton value={effectiveUrl} label="" copiedLabel="" className="btn btn-ghost btn-icon" />
+                    <a
+                      href={effectiveUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="btn btn-ghost btn-icon"
+                      title="在新标签打开链接"
+                      aria-label="在新标签打开链接"
                     >
-                      <span>前往命令中心</span>
-                      <ArrowUpRight size={12} />
-                    </button>
-                  </div>
-                </div>
-              ) : null}
-            </section>
-
-            {/* Local Extractive Excerpt */}
-            <section className="card card-padded stack-sm">
-              <div className="row-between" style={{ flexWrap: 'wrap' }}>
-                <div className="stack-xs" style={{ gap: 3 }}>
-                  <div className="row-wrap">
-                    <h3 className="card-title" style={{ fontSize: 14 }}>
-                      本机原句摘录
-                    </h3>
-                    <span className="badge badge-mint">
-                      <Scissors size={11} />
-                      <span>本机原句摘录 · 不联网 / 不调用 AI 模型</span>
-                    </span>
-                  </div>
-                  <p className="text-xs text-muted">
-                    直接从本机 SQLite 已存正文抽取关键原句，零外部请求、零模型费用。
-                  </p>
-                </div>
+                      <ExternalLink size={14} />
+                    </a>
+                  </>
+                ) : null}
                 <button
                   type="button"
-                  className="btn btn-secondary btn-sm"
-                  onClick={() => void handleLoadExcerpt()}
-                  disabled={excerptLoading || !effectiveHasText}
+                  className="btn btn-ghost btn-icon"
+                  onClick={() => {
+                    onToggleOpen();
+                    if (!target) onClearTarget();
+                  }}
+                  title="收起网页详情面板"
+                  aria-label="收起网页详情面板"
                 >
-                  {excerptLoading ? (
-                    <Loader2 size={13} className="spin" />
-                  ) : (
-                    <Scissors size={13} />
-                  )}
-                  <span>{excerpt ? '重新生成本机摘录' : '生成本机摘录'}</span>
+                  <X size={15} />
                 </button>
               </div>
+            </div>
 
-              {!effectiveHasText ? (
-                <div className="text-xs text-muted">
-                  该标签未保存正文内容，无法抽取本机原句摘录。
-                </div>
-              ) : null}
-
-              {excerptError ? (
-                <div className="callout callout-danger text-xs">
-                  <AlertTriangle size={14} style={{ flexShrink: 0, marginTop: 2 }} />
-                  <span>{excerptError}</span>
-                </div>
-              ) : null}
-
-              {excerpt ? (
-                <div
-                  style={{
-                    background: 'var(--bg-paper)',
-                    border: '1px solid var(--line-subtle)',
-                    borderLeft: '3px solid var(--accent-leaf)',
-                    borderRadius: 'var(--radius-sm)',
-                    padding: '12px 14px',
-                  }}
-                >
-                  {excerpt.hasText && excerpt.text ? (
-                    <div className="stack-xs">
-                      <p style={{ fontSize: 13.5, lineHeight: 1.7, color: 'var(--ink-primary)' }}>
-                        {excerpt.text}
-                      </p>
-                      <div className="row-between text-xs text-muted">
-                        <span>
-                          类型：<span className="mono">{excerpt.kind}</span>
-                          {excerpt.truncated ? ' · 源正文存在截断' : ''}
-                        </span>
-                        <CopyButton value={excerpt.text} label="复制摘录" />
-                      </div>
-                    </div>
-                  ) : (
-                    <span className="text-xs text-muted">该标签正文为空，未提取到可用句段。</span>
-                  )}
-                </div>
-              ) : null}
-            </section>
-
-            {/* AI Summary + Inline Enqueue */}
-            <section className="card card-padded stack-sm">
-              <div className="row-between" style={{ flexWrap: 'wrap' }}>
-                <div className="stack-xs" style={{ gap: 2 }}>
-                  <h3 className="card-title" style={{ fontSize: 14 }}>
-                    AI 摘要
-                  </h3>
-                  <p className="text-xs text-muted">
-                    仅在手动派发时调用已配置模型（上限 {formatNumber(maxSummaryChars)} 字符，不自动付费重试）。
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  className={`btn btn-sm ${summaryOpen ? 'btn-secondary' : 'btn-signal'}`}
-                  onClick={() => setSummaryOpen((prev) => !prev)}
-                >
-                  <Sparkles size={13} />
-                  <span>{summaryOpen ? '收起任务面板' : '创建 AI 摘要任务'}</span>
-                </button>
-              </div>
-
-              {effectiveSummary ? (
-                <div
-                  style={{
-                    background: 'var(--bg-elevated)',
-                    border: '1px solid rgba(35, 83, 71, 0.22)',
-                    borderRadius: 'var(--radius-sm)',
-                    padding: '12px 14px',
-                  }}
-                  className="stack-xs"
-                >
-                  <div className="row-between">
-                    <span className="badge badge-mint">已生成 AI 摘要</span>
-                    <CopyButton value={effectiveSummary} label="复制摘要" />
+            <div className="inspector-body">
+              {!target ? (
+                <div className="empty-state" style={{ padding: '48px 16px' }}>
+                  <div className="empty-state-icon">
+                    <BookOpenText size={22} />
                   </div>
-                  <p style={{ fontSize: 13.5, lineHeight: 1.7, color: 'var(--ink-primary)' }}>
-                    {effectiveSummary}
+                  <div className="empty-state-title">选择一条归档网页</div>
+                  <p className="empty-state-desc">
+                    在「总览」「网页库」或「归档批次」中点击任意网页或出现记录，即可在此按需读取
+                    SQLite 已存正文、生成零费用的本机原句摘录、派发 AI 摘要任务或恢复至原 Profile。
                   </p>
                 </div>
               ) : (
-                <div className="text-xs text-muted">该标签尚未写入 AI 摘要结果。</div>
-              )}
+                <>
+                  {/* Source Metadata & Restore Card */}
+                  <section className="card card-padded stack-sm">
+                    <div className="row-between" style={{ flexWrap: 'wrap' }}>
+                      <div className="row-wrap" style={{ gap: 6 }}>
+                        <BrowserBadge browser={target.browser} />
+                        <strong style={{ fontSize: 13 }}>{target.profileName}</strong>
+                        <span className="mono-pill" title={`批次 ID: ${target.batchId}`}>
+                          {shortId(target.batchId)}
+                        </span>
+                        <span className="mono-pill">
+                          W{target.windowId} · T{target.tabId}
+                          {effectiveIndex !== undefined ? ` · #${effectiveIndex + 1}` : ''}
+                        </span>
+                      </div>
+                      {metaLoading ? <Loader2 size={13} className="spin text-muted" /> : null}
+                    </div>
 
-              {summaryOpen ? (
-                <div
-                  className="stack-sm"
-                  style={{
-                    background: 'var(--bg-paper)',
-                    border: '1px solid var(--line-subtle)',
-                    borderRadius: 'var(--radius-sm)',
-                    padding: '14px',
-                  }}
-                >
-                  {!effectiveHasText ? (
-                    <div className="callout callout-brass text-xs">
-                      <AlertTriangle size={14} style={{ flexShrink: 0, marginTop: 2 }} />
-                      <span>
-                        该标签没有已保存的正文（<span className="mono">SUMMARY_NO_TEXT</span>），无法提交 AI 摘要任务。
+                    <div className="row-wrap text-xs text-muted">
+                      <span title={formatUtcDateTime(target.createdAt)}>
+                        归档于 {formatLocalDateTime(target.createdAt)}（
+                        {formatRelativeTime(target.createdAt)}）
                       </span>
                     </div>
-                  ) : modelsLoading ? (
-                    <div className="row text-sm text-muted">
-                      <Loader2 size={14} className="spin" />
-                      <span>正在读取本机服务可用模型列表…</span>
+
+                    <div className="row-wrap" style={{ gap: 6 }}>
+                      {effectivePinned ? (
+                        <span className="badge badge-amber">
+                          <Pin size={10} />
+                          <span>已固定</span>
+                        </span>
+                      ) : null}
+                      {effectiveActive ? <span className="badge badge-blue">活动标签</span> : null}
+                      {effectiveContentStatus ? (
+                        <span className={`badge ${CONTENT_STATUS_META[effectiveContentStatus].className}`}>
+                          {CONTENT_STATUS_META[effectiveContentStatus].label}
+                        </span>
+                      ) : (
+                        <span className={`badge ${effectiveHasText ? 'badge-emerald' : 'badge-neutral'}`}>
+                          {effectiveHasText ? '已保存正文' : '无保存正文'}
+                        </span>
+                      )}
+                      {effectiveTruncated ? <span className="badge badge-orange">正文已截断</span> : null}
                     </div>
-                  ) : modelsError ? (
-                    <div className="callout callout-danger text-xs">
-                      <AlertTriangle size={14} style={{ flexShrink: 0, marginTop: 2 }} />
-                      <div className="stack-xs">
-                        <span>加载模型列表失败：{modelsError}</span>
+
+                    {metaError ? (
+                      <div className="callout callout-danger text-xs">
+                        <AlertTriangle size={14} style={{ flexShrink: 0, marginTop: 1 }} />
+                        <span>{metaError}</span>
+                      </div>
+                    ) : null}
+
+                    <hr className="divider" />
+
+                    <div className="row-between" style={{ flexWrap: 'wrap', gap: 8 }}>
+                      <span className="text-xs text-muted">仅路由至原 Profile 恢复</span>
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        onClick={() => setRestoreConfirmOpen(true)}
+                      >
+                        <RotateCcw size={13} />
+                        <span>恢复至原 Profile</span>
+                      </button>
+                    </div>
+
+                    {restoredCommandId ? (
+                      <div className="callout callout-emerald">
+                        <TerminalSquare size={14} style={{ flexShrink: 0, marginTop: 2 }} />
+                        <div className="row-between" style={{ flex: 1, flexWrap: 'wrap' }}>
+                          <span>
+                            恢复命令已入队 <code className="mono">{shortId(restoredCommandId)}</code>
+                          </span>
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-xs"
+                            onClick={() => ctx.navigate('commands')}
+                          >
+                            <span>命令中心</span>
+                            <ArrowUpRight size={11} />
+                          </button>
+                        </div>
+                      </div>
+                    ) : null}
+                  </section>
+
+                  {/* Local Extractive Excerpt */}
+                  <section className="card card-padded stack-sm">
+                    <div className="row-between" style={{ flexWrap: 'wrap' }}>
+                      <div>
+                        <div className="row" style={{ gap: 6 }}>
+                          <h3 className="card-title" style={{ fontSize: 13.5 }}>
+                            本机原句摘录
+                          </h3>
+                          <span className="badge badge-emerald">离线 · 零费用</span>
+                        </div>
+                        <p className="text-xs text-muted" style={{ marginTop: 2 }}>
+                          直接从 SQLite 已存正文抽取关键原句，不联网不调模型。
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-xs"
+                        onClick={() => void handleLoadExcerpt()}
+                        disabled={excerptLoading || !effectiveHasText}
+                      >
+                        {excerptLoading ? <Loader2 size={12} className="spin" /> : <Scissors size={12} />}
+                        <span>{excerpt ? '重新摘录' : '生成摘录'}</span>
+                      </button>
+                    </div>
+
+                    {excerptError ? (
+                      <div className="callout callout-danger text-xs">
+                        <AlertTriangle size={14} style={{ flexShrink: 0 }} />
+                        <span>{excerptError}</span>
+                      </div>
+                    ) : null}
+
+                    {excerpt ? (
+                      <div
+                        style={{
+                          padding: '10px 12px',
+                          borderRadius: 'var(--radius-sm)',
+                          background: 'var(--bg-surface-subtle)',
+                          border: '1px solid var(--border-subtle)',
+                          borderLeft: '3px solid var(--emerald-500)',
+                        }}
+                        className="stack-xs"
+                      >
+                        {excerpt.hasText && excerpt.text ? (
+                          <>
+                            <p style={{ fontSize: 13, lineHeight: 1.65 }}>{excerpt.text}</p>
+                            <div className="row-between text-xs text-muted">
+                              <span className="mono">{excerpt.kind}</span>
+                              <CopyButton value={excerpt.text} label="复制摘录" />
+                            </div>
+                          </>
+                        ) : (
+                          <span className="text-xs text-muted">正文为空，未能提取句段。</span>
+                        )}
+                      </div>
+                    ) : null}
+                  </section>
+
+                  {/* AI Summary */}
+                  <section className="card card-padded stack-sm">
+                    <div className="row-between" style={{ flexWrap: 'wrap' }}>
+                      <div>
+                        <h3 className="card-title" style={{ fontSize: 13.5 }}>
+                          AI 摘要
+                        </h3>
+                        <p className="text-xs text-muted" style={{ marginTop: 2 }}>
+                          上限 {formatNumber(maxSummaryChars)} 字符 · 不自动付费重试
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        className={`btn btn-xs ${summaryOpen ? 'btn-secondary' : 'btn-primary'}`}
+                        onClick={() => setSummaryOpen((prev) => !prev)}
+                      >
+                        <Sparkles size={12} />
+                        <span>{summaryOpen ? '收起' : '创建摘要任务'}</span>
+                      </button>
+                    </div>
+
+                    {effectiveSummary ? (
+                      <div
+                        style={{
+                          padding: '10px 12px',
+                          borderRadius: 'var(--radius-sm)',
+                          background: 'var(--blue-50)',
+                          border: '1px solid var(--blue-200)',
+                        }}
+                        className="stack-xs"
+                      >
+                        <div className="row-between">
+                          <span className="badge badge-blue">已保存 AI 摘要</span>
+                          <CopyButton value={effectiveSummary} label="复制" />
+                        </div>
+                        <p style={{ fontSize: 13, lineHeight: 1.65 }}>{effectiveSummary}</p>
+                      </div>
+                    ) : (
+                      <div className="text-xs text-muted">尚未生成 AI 摘要。</div>
+                    )}
+
+                    {summaryOpen ? (
+                      <div
+                        className="stack-sm"
+                        style={{
+                          padding: 12,
+                          borderRadius: 'var(--radius-sm)',
+                          background: 'var(--bg-surface-subtle)',
+                          border: '1px solid var(--border-subtle)',
+                        }}
+                      >
+                        {!effectiveHasText ? (
+                          <div className="callout callout-amber text-xs">
+                            <AlertTriangle size={14} style={{ flexShrink: 0 }} />
+                            <span>该标签未保存正文（SUMMARY_NO_TEXT），无法创建 AI 摘要。</span>
+                          </div>
+                        ) : modelsLoading ? (
+                          <div className="row text-xs text-muted">
+                            <Loader2 size={13} className="spin" />
+                            <span>读取服务端模型列表…</span>
+                          </div>
+                        ) : modelsError ? (
+                          <div className="callout callout-danger text-xs">
+                            <span>{modelsError}</span>
+                          </div>
+                        ) : models.length === 0 ? (
+                          <div className="callout callout-amber text-xs">
+                            <span>本机服务未配置模型，请启动时传入 --models 参数。</span>
+                          </div>
+                        ) : (
+                          <>
+                            <div className="field">
+                              <label className="field-label" htmlFor="inspector-model">
+                                <span>选择模型</span>
+                                {selectedModel ? (
+                                  <span className="badge badge-neutral">
+                                    {selectedModel.provider}
+                                  </span>
+                                ) : null}
+                              </label>
+                              <select
+                                id="inspector-model"
+                                className="select select-sm"
+                                value={selectedModelId}
+                                onChange={(e) => setSelectedModelId(e.target.value)}
+                                disabled={creatingJob}
+                              >
+                                {models.map((m) => (
+                                  <option key={m.id} value={m.id}>
+                                    {m.id} · {m.model}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                            <div className="row-between">
+                              <span className="mono text-xs text-muted truncate">
+                                {selectedModel?.origin}
+                              </span>
+                              <button
+                                type="button"
+                                className="btn btn-primary btn-xs"
+                                disabled={creatingJob || !selectedModelId}
+                                onClick={() => void handleCreateSummaryJob()}
+                              >
+                                {creatingJob ? <Loader2 size={12} className="spin" /> : <Sparkles size={12} />}
+                                <span>提交任务</span>
+                              </button>
+                            </div>
+                          </>
+                        )}
+                      </div>
+                    ) : null}
+
+                    {createdJob ? (
+                      <div className="callout callout-emerald">
+                        <div className="row-between" style={{ flex: 1, flexWrap: 'wrap' }}>
+                          <div className="row" style={{ gap: 6 }}>
+                            <strong>任务已入队</strong>
+                            <StatusBadge status={createdJob.status} />
+                          </div>
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-xs"
+                            onClick={() => ctx.navigate('summaries')}
+                          >
+                            <span>AI 摘要页</span>
+                            <ArrowUpRight size={11} />
+                          </button>
+                        </div>
+                      </div>
+                    ) : null}
+                  </section>
+
+                  {/* On-demand Body Text */}
+                  <section className="card card-padded stack-sm">
+                    <div className="row-between" style={{ flexWrap: 'wrap' }}>
+                      <div className="row" style={{ gap: 6 }}>
+                        <h3 className="card-title" style={{ fontSize: 13.5 }}>
+                          已保存正文
+                        </h3>
+                        {bodyText !== null ? (
+                          <span className="mono-pill">{formatNumber(bodyText.length)} 字</span>
+                        ) : null}
+                      </div>
+                      <div className="row" style={{ gap: 4 }}>
+                        {bodyText ? <CopyButton value={bodyText} label="复制" /> : null}
                         <button
                           type="button"
                           className="btn btn-secondary btn-xs"
-                          style={{ alignSelf: 'flex-start' }}
-                          onClick={() => setModelsLoaded(false)}
+                          onClick={() => void handleLoadBody()}
+                          disabled={bodyLoading || !effectiveHasText}
                         >
-                          重试加载模型
+                          {bodyLoading ? <Loader2 size={12} className="spin" /> : <BookOpenText size={12} />}
+                          <span>{bodyText !== null ? '重新加载' : '按需加载正文'}</span>
                         </button>
                       </div>
                     </div>
-                  ) : models.length === 0 ? (
-                    <div className="callout callout-brass text-xs">
-                      <AlertTriangle size={14} style={{ flexShrink: 0, marginTop: 2 }} />
-                      <span>
-                        本机 TabOOM 服务尚未配置任何 AI 模型。请在启动服务时通过{' '}
-                        <span className="mono">--models</span> 指定本机 Ollama 或 OpenAI 兼容模型配置。
-                      </span>
-                    </div>
-                  ) : (
-                    <>
-                      <div className="field">
-                        <label className="field-label" htmlFor="inspector-model-select">
-                          <span>选择摘要模型</span>
-                          {selectedModel ? (
-                            <span
-                              className={`badge ${
-                                selectedModel.provider === 'ollama' || selectedModel.credentialConfigured
-                                  ? 'badge-mint'
-                                  : 'badge-signal'
-                              }`}
-                            >
-                              {selectedModel.provider === 'ollama'
-                                ? '本机 Ollama'
-                                : selectedModel.credentialConfigured
-                                  ? '凭据已配置'
-                                  : '缺少 API 凭据'}
-                            </span>
-                          ) : null}
-                        </label>
-                        <select
-                          id="inspector-model-select"
-                          className="select"
-                          value={selectedModelId}
-                          onChange={(e) => setSelectedModelId(e.target.value)}
-                          disabled={creatingJob}
-                        >
-                          {models.map((m) => (
-                            <option key={m.id} value={m.id}>
-                              {m.id} — {m.provider} / {m.model}
-                            </option>
-                          ))}
-                        </select>
-                        {selectedModel ? (
-                          <div className="field-hint mono">{selectedModel.origin}</div>
-                        ) : null}
-                      </div>
 
-                      <div className="row-between" style={{ flexWrap: 'wrap' }}>
-                        <span className="text-xs text-muted">
-                          失败后不会自动重试，可在 AI 摘要页手动重试。
+                    {bodyError ? (
+                      <div className="callout callout-danger text-xs">
+                        <span>{bodyError}</span>
+                      </div>
+                    ) : null}
+
+                    {bodyTruncated && bodyText !== null ? (
+                      <div className="callout callout-amber text-xs">
+                        <span>
+                          采集时超过单标签 {formatNumber(maxTabChars)} 字上限，已保留前段正文。
                         </span>
+                      </div>
+                    ) : null}
+
+                    {!effectiveHasText ? (
+                      <div className="text-xs text-muted">此快照未保存网页正文。</div>
+                    ) : bodyText === null ? (
+                      <div
+                        className="row-between text-xs text-secondary"
+                        style={{
+                          padding: '10px 12px',
+                          borderRadius: 'var(--radius-sm)',
+                          background: 'var(--bg-surface-subtle)',
+                          border: '1px dashed var(--border-strong)',
+                        }}
+                      >
+                        <span>按需加载以节省控制台内存</span>
                         <button
                           type="button"
-                          className="btn btn-signal btn-sm"
-                          disabled={creatingJob || !selectedModelId}
-                          onClick={() => void handleCreateSummaryJob()}
+                          className="btn btn-primary btn-xs"
+                          onClick={() => void handleLoadBody()}
+                          disabled={bodyLoading}
                         >
-                          {creatingJob ? (
-                            <Loader2 size={13} className="spin" />
-                          ) : (
-                            <Sparkles size={13} />
-                          )}
-                          <span>提交摘要任务</span>
+                          读取正文
                         </button>
                       </div>
-                    </>
-                  )}
-                </div>
-              ) : null}
-
-              {createdJob ? (
-                <div className="callout callout-mint">
-                  <Sparkles size={15} style={{ flexShrink: 0, marginTop: 2 }} />
-                  <div className="row-between" style={{ flex: 1, flexWrap: 'wrap' }}>
-                    <div className="row-wrap">
-                      <strong>摘要任务已创建</strong>
-                      <StatusBadge status={createdJob.status} />
-                      <span className="mono text-xs">{createdJob.modelId}</span>
-                    </div>
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-xs"
-                      onClick={() => {
-                        onClose();
-                        ctx.navigate('summaries');
-                      }}
-                    >
-                      <span>前往 AI 摘要页</span>
-                      <ArrowUpRight size={12} />
-                    </button>
-                  </div>
-                </div>
-              ) : null}
-            </section>
-
-            {/* On-Demand Saved Body Text */}
-            <section className="card card-padded stack-sm">
-              <div className="row-between" style={{ flexWrap: 'wrap' }}>
-                <div className="stack-xs" style={{ gap: 2 }}>
-                  <div className="row-wrap">
-                    <h3 className="card-title" style={{ fontSize: 14 }}>
-                      已保存正文（按需加载）
-                    </h3>
-                    {bodyText !== null ? (
-                      <span className="mono-pill">{formatNumber(bodyText.length)} 字符</span>
-                    ) : null}
-                  </div>
-                  <p className="text-xs text-muted">
-                    默认不随列表下发正文以节省内存与带宽；点击下方按钮从本机 SQLite 按需读取。
-                  </p>
-                </div>
-
-                <div className="row">
-                  {bodyText !== null && bodyText.length > 0 ? (
-                    <CopyButton value={bodyText} label="复制正文" />
-                  ) : null}
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-sm"
-                    onClick={() => void handleLoadBody()}
-                    disabled={bodyLoading || !effectiveHasText}
-                  >
-                    {bodyLoading ? (
-                      <Loader2 size={13} className="spin" />
                     ) : (
-                      <BookOpenText size={13} />
+                      <article
+                        style={{
+                          padding: '12px 14px',
+                          borderRadius: 'var(--radius-sm)',
+                          background: 'var(--bg-surface-subtle)',
+                          border: '1px solid var(--border-subtle)',
+                          maxHeight: 340,
+                          overflowY: 'auto',
+                          whiteSpace: 'pre-wrap',
+                          wordBreak: 'break-word',
+                          fontSize: 13,
+                          lineHeight: 1.72,
+                        }}
+                      >
+                        {bodyText || '正文为空。'}
+                      </article>
                     )}
-                    <span>{bodyText !== null ? '重新加载正文' : '按需加载正文'}</span>
-                  </button>
-                </div>
-              </div>
-
-              {bodyError ? (
-                <div className="callout callout-danger text-xs">
-                  <AlertTriangle size={14} style={{ flexShrink: 0, marginTop: 2 }} />
-                  <span>{bodyError}</span>
-                </div>
-              ) : null}
-
-              {bodyTruncated && bodyText !== null ? (
-                <div className="callout callout-brass text-xs">
-                  <AlertTriangle size={14} style={{ flexShrink: 0, marginTop: 2 }} />
-                  <span>
-                    正文已截断：归档采集时超过单标签 {formatNumber(maxTabChars)} 字符上限，仅保留前段内容。
-                  </span>
-                </div>
-              ) : null}
-
-              {!effectiveHasText ? (
-                <div
-                  className="row text-sm text-muted"
-                  style={{
-                    padding: '14px',
-                    borderRadius: 'var(--radius-sm)',
-                    background: 'var(--bg-paper)',
-                    border: '1px dashed var(--line-strong)',
-                  }}
-                >
-                  <FileText size={15} />
-                  <span>
-                    此归档记录未包含正文快照
-                    {effectiveContentStatus
-                      ? `（状态：${CONTENT_STATUS_META[effectiveContentStatus].label}）`
-                      : ''}
-                    。
-                  </span>
-                </div>
-              ) : bodyText === null ? (
-                <div
-                  className="row-between"
-                  style={{
-                    padding: '14px',
-                    borderRadius: 'var(--radius-sm)',
-                    background: 'var(--bg-paper)',
-                    border: '1px dashed var(--line-strong)',
-                    flexWrap: 'wrap',
-                  }}
-                >
-                  <span className="text-sm text-secondary">
-                    正文已保存在本机 SQLite 中，尚未载入浏览器内存。
-                  </span>
-                  <button
-                    type="button"
-                    className="btn btn-primary btn-xs"
-                    onClick={() => void handleLoadBody()}
-                    disabled={bodyLoading}
-                  >
-                    {bodyLoading ? <Loader2 size={12} className="spin" /> : null}
-                    <span>按需加载正文</span>
-                  </button>
-                </div>
-              ) : bodyText.trim().length === 0 ? (
-                <div className="text-sm text-muted">正文内容为空。</div>
-              ) : (
-                <article
-                  aria-label="标签已保存正文"
-                  style={{
-                    background: 'var(--bg-elevated)',
-                    border: '1px solid var(--line-subtle)',
-                    borderRadius: 'var(--radius-sm)',
-                    padding: '16px 18px',
-                    maxHeight: 420,
-                    overflowY: 'auto',
-                    whiteSpace: 'pre-wrap',
-                    wordBreak: 'break-word',
-                    fontSize: 13.5,
-                    lineHeight: 1.78,
-                    color: 'var(--ink-primary)',
-                  }}
-                >
-                  {bodyText}
-                </article>
+                  </section>
+                </>
               )}
-            </section>
-          </>
+            </div>
+          </div>
         ) : null}
-      </Drawer>
+
+        {/* Permanent Slim Right Edge Rail (Matches all 3 reference webps!) */}
+        <button
+          type="button"
+          className={`inspector-rail ${open ? 'active' : ''}`}
+          onClick={onToggleOpen}
+          title={open ? '收起网页详情面板' : '展开网页详情面板'}
+          aria-expanded={open}
+          aria-label="切换网页详情侧栏"
+        >
+          {open ? <ChevronsRight size={16} /> : <ChevronsLeft size={16} />}
+          <FileText size={16} style={{ marginTop: 4 }} />
+          <span className="inspector-rail-text">网页详情</span>
+          {target ? (
+            <span
+              className="status-dot status-dot-blue"
+              style={{ marginTop: 4 }}
+              title="已选中网页记录"
+            />
+          ) : null}
+        </button>
+      </aside>
 
       <ConfirmDialog
         open={restoreConfirmOpen}
@@ -783,19 +735,18 @@ export function TabInspectorDrawer({
           target ? (
             <div className="stack-xs">
               <div>
-                即将向原浏览器配置{' '}
+                即将向原配置{' '}
                 <strong>
                   {target.browser} · {target.profileName}
                 </strong>{' '}
-                派发恢复命令（仅通过已存 ID：<span className="mono">{shortId(target.batchId)}</span> /{' '}
-                <span className="mono">
+                派发恢复命令（批次 <code className="mono">{shortId(target.batchId)}</code> /{' '}
+                <code className="mono">
                   W{target.windowId} · T{target.tabId}
-                </span>
+                </code>
                 ）。
               </div>
-              <div className="text-xs" style={{ opacity: 0.9 }}>
-                说明：仅恢复网页 URL、窗口归属、标签顺序、固定（pinned）与激活（active）状态，
-                <strong>不会</strong>恢复表单草稿、Cookie、登录会话或页面滚动位置。
+              <div className="text-xs">
+                仅恢复网址、窗口归属、标签顺序、固定与活动状态；不恢复未提交表单、Cookie 或滚动位置。
               </div>
             </div>
           ) : null

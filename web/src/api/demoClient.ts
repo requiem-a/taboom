@@ -124,6 +124,7 @@ function buildInitialDemoData() {
   const profileWorkId = 'b74a46a6-3788-4ae4-b190-256fa49388d6';
   const profileResearchId = '4f1c9a2e-8b3d-4c71-9e05-7a2b1c4d8e91';
   const profileEdgeId = '9d3e2b1a-6c5f-4a89-b123-5e6f7a8b9c02';
+  const profileDevId = '7c2e8a41-19b6-4d52-a408-3f9b2c1d6e77';
 
   const profiles: Profile[] = [
     {
@@ -148,6 +149,14 @@ function buildInitialDemoData() {
       browser: 'Edge',
       directory: 'Profile 1',
       createdAt: now - 6 * day,
+      lastSeenAt: now - 42_000,
+    },
+    {
+      id: profileDevId,
+      name: '开发调试',
+      browser: 'Chrome',
+      directory: 'Profile 3',
+      createdAt: now - 4 * day,
       lastSeenAt: now - 4 * hour,
     },
   ];
@@ -156,6 +165,8 @@ function buildInitialDemoData() {
   const batch2Id = '3e8c4d10-9a7f-4b23-8d12-901a4f7c2e11';
   const batch3Id = 'a12f6e89-5b44-4c01-a287-33c19e0f5b44';
   const batch4Id = 'f05d9b21-1c82-4e76-9f30-778e2d4a1109';
+  const batch5Id = 'c81d4e92-7a03-4f15-b641-552e9a1c3d80';
+  const batch6Id = 'd49b2f78-3e11-4a86-9c20-884f1e6b2a55';
 
   const batches: Batch[] = [
     {
@@ -417,6 +428,100 @@ function buildInitialDemoData() {
               hasText: false,
               truncated: false,
               contentStatus: 'skipped',
+            },
+          ],
+        },
+      ],
+    },
+    {
+      id: batch5Id,
+      profileId: profileDevId,
+      profileName: '开发调试',
+      browser: 'Chrome',
+      createdAt: now - 6 * hour,
+      windows: [
+        {
+          id: 52,
+          focused: true,
+          tabs: [
+            {
+              id: 601,
+              url: 'https://github.com/agent-frameworks/comparison',
+              title: 'LLM Agent 框架对比：LangChain vs AutoGen 与工作流编排',
+              index: 0,
+              pinned: false,
+              active: true,
+              hasText: true,
+              truncated: false,
+              contentStatus: 'saved',
+              summary:
+                '对比主流多智能体框架的状态机图编排、工具调用协议与持久化检查点机制，适合作为本地控制面与可观测性接入的选型参考。',
+              text: '对比 LangChain、LangGraph 与 AutoGen 在多智能体编排、工具契约验证、人工审批中断点及错误重试边界方面的工程差异。重点讨论了幂等工具执行与状态持久化的实践方式。',
+            },
+            {
+              id: 602,
+              url: 'https://tokio.rs/blog/async-concurrency-scheduling',
+              title: 'Rust 异步并发深度解析：Tokio 调度模型与工作窃取',
+              index: 1,
+              pinned: true,
+              active: false,
+              hasText: true,
+              truncated: false,
+              contentStatus: 'saved',
+              text: 'Tokio 运行时通过多线程工作窃取调度器将轻量级 Future 分配到操作系统线程池中，减少跨核锁争用并保持低尾延迟。文中详细拆解了本地任务队列、全局注入队列与协作式让步预算。',
+            },
+            {
+              id: 603,
+              url: 'https://huggingface.co/docs/transformers/main_classes/pipelines',
+              title: 'Hugging Face Transformers Pipelines 与本地推理优化',
+              index: 2,
+              pinned: false,
+              active: false,
+              hasText: true,
+              truncated: false,
+              contentStatus: 'saved',
+              text: '介绍如何在本地环境配置轻量级推理管线、量化权重与流式生成接口，兼顾隐私合规与响应延迟。',
+            },
+          ],
+        },
+      ],
+    },
+    {
+      id: batch6Id,
+      profileId: profileWorkId,
+      profileName: '工作主配置',
+      browser: 'Chrome',
+      createdAt: now - 1 * day - 5 * hour,
+      windows: [
+        {
+          id: 31,
+          focused: true,
+          tabs: [
+            {
+              id: 701,
+              url: 'https://github.com/agent-frameworks/comparison',
+              title: 'LLM Agent 框架对比：LangChain vs AutoGen 与工作流编排',
+              index: 0,
+              pinned: false,
+              active: true,
+              hasText: true,
+              truncated: false,
+              contentStatus: 'saved',
+              text: '工作主配置中再次打开并归档的 Agent 架构对比资料，便于与开发调试配置中的笔记对照。',
+            },
+            {
+              id: 702,
+              url: 'https://developer.mozilla.org/zh-CN/docs/Web/CSS/CSS_containment/Container_queries',
+              title: '现代 CSS 布局实践：Container Queries 与 Subgrid 指南',
+              index: 1,
+              pinned: false,
+              active: false,
+              hasText: true,
+              truncated: false,
+              contentStatus: 'saved',
+              summary:
+                '容器查询（Container Queries）允许组件根据父容器尺寸而非视口宽度自适应排版，配合 CSS Subgrid 可在多栏卡片网格中保持严格的基线对齐。',
+              text: 'CSS Container Queries 使组件能够依据所在容器的宽度与行内尺寸独立响应样式变化，结合 CSS Subgrid 能够让复杂多栏卡片内部的标题、摘要和底部元信息自动对齐。',
             },
           ],
         },

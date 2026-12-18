@@ -54,17 +54,21 @@ function projection(page){
     pinned:tab.pinned,active:tab.active,hasText:tab.hasText,...(tab.summary?{summary:tab.summary}:{})
   }))};
 }
-function pageResults(library,url){
-  const limit=limitOf(url),cursor=url.searchParams.get('cursor');
-  let items=library.pages;
-  if(cursor){
-    let data;
-    try{data=JSON.parse(Buffer.from(cursor,'base64url').toString());}catch{fail(400,'Invalid pagination cursor');}
-    if(!Array.isArray(data)||data.length!==2||!Number.isSafeInteger(data[0])||typeof data[1]!=='string'||data[1].length>16384)fail(400,'Invalid pagination cursor');
-    items=items.filter(p=>p.latest<data[0]||(p.latest===data[0]&&p.key.localeCompare(data[1])>0));
-  }
-  const selected=items.slice(0,limit),last=selected.at(-1);
-  return {items:selected.map(projection),nextCursor:items.length>limit?Buffer.from(JSON.stringify([last.latest,last.key])).toString('base64url'):null,counts:library.counts};
+function pageCursor(raw){
+  if(!raw)return null;
+  let data;
+  try{data=JSON.parse(Buffer.from(raw,'base64url').toString());}catch{fail(400,'Invalid pagination cursor');}
+  if(!Array.isArray(data)||data.length!==2||!Number.isSafeInteger(data[0])||data[0]<0
+    ||typeof data[1]!=='string'||data[1].length>16384)fail(400,'Invalid pagination cursor');
+  return {latest:data[0],key:data[1]};
+}
+function pageResults(library){
+  const next=library.nextCursor;
+  return {
+    items:library.pages.map(projection),
+    nextCursor:next?Buffer.from(JSON.stringify([next.latest,next.key])).toString('base64url'):null,
+    counts:library.counts
+  };
 }
 
 /** Local API. Profile agents are the only code allowed to perform browser actions. */
@@ -197,7 +201,10 @@ export function createApplication({dbPath,controllerToken,models=[],uiOrigins=[]
       }
       if(method==='GET'&&path==='/api/v1/pages'){
         queryOnly(url,['profileId','query','site','limit','cursor']);
-        respond(200,pageResults(repository.library({profileId:scoped(auth,url),query:url.searchParams.get('query')||'',site:url.searchParams.get('site')||''}),url));return;
+        respond(200,pageResults(repository.library({
+          profileId:scoped(auth,url),query:url.searchParams.get('query')||'',site:url.searchParams.get('site')||'',
+          limit:limitOf(url),cursor:pageCursor(url.searchParams.get('cursor')||''),includeSites:false
+        })));return;
       }
       if(method==='GET'&&path==='/api/v1/stats'){
         queryOnly(url,['profileId']);respond(200,repository.stats({profileId:scoped(auth,url)}));return;

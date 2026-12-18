@@ -169,6 +169,35 @@ test('Chinese body search returns metadata and preserves recurrence across profi
   } finally { repo.close(); }
 });
 
+test('library page aggregation uses bounded keyset pages while totals and site statistics remain complete', () => {
+  const repo = new Repository({ dbPath: ':memory:' });
+  try {
+    const p = profile(); repo.registerProfile(p);
+    const input = batch(p, {
+      createdAt: 1000,
+      windows: [{ id:1,tabs:Array.from({length:250},(_,index)=>({
+        id:index,url:`https://page-${String(index).padStart(3,'0')}.example/`,title:`页面 ${index}`,index,text:`第 ${index} 页正文`
+      })) }]
+    });
+    repo.insertBatch(input);
+    let cursor=null, keys=[], pageCalls=0;
+    do {
+      const result=repo.library({limit:50,cursor});
+      pageCalls++;
+      assert.ok(result.pages.length<=50);
+      assert.equal(result.counts.pages,250);
+      assert.equal(result.counts.tabs,250);
+      assert.equal(result.sites[0].site,'page-000.example');
+      keys.push(...result.pages.map(page=>page.key));
+      cursor=result.nextCursor;
+    } while(cursor);
+    assert.equal(pageCalls,5);
+    assert.equal(keys.length,250);
+    assert.equal(new Set(keys).size,250);
+    assert.equal(repo.stats().counts.pages,250);
+  } finally { repo.close(); }
+});
+
 test('file-backed data survives reopening and deleting one archive leaves other profile data', () => {
   const directory = mkdtempSync(path.join(tmpdir(),'tabloom-repository-'));
   const dbPath = path.join(directory,'nested','archive.sqlite');
@@ -191,4 +220,13 @@ test('file-backed data survives reopening and deleting one archive leaves other 
     repo.deleteBatch(second.id);
     assert.equal(repo.db.prepare('SELECT count(*) AS n FROM resources').get().n,0);
   } finally { repo.close(); rmSync(directory,{recursive:true,force:true}); }
+});
+
+test('SQLite uses a bounded page cache and file-backed temporary query tables', () => {
+  const repo=new Repository({dbPath:':memory:'});
+  try {
+    assert.equal(repo.db.prepare('PRAGMA cache_size').get().cache_size,-8192);
+    assert.equal(repo.db.prepare('PRAGMA temp_store').get().temp_store,1);
+    assert.equal(repo.db.prepare('PRAGMA synchronous').get().synchronous,2);
+  } finally {repo.close();}
 });

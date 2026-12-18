@@ -25,6 +25,7 @@ async function harness() {
       return { batch, closed: 1, kept: 0, skipped: 0 };
     },
     restoreWindows: async () => { calls.push('restore'); return 1; },
+    renameProfile: async name => ({id:A,name}),
     putBatch: async batch => { calls.push('local'); assert.equal(batch.profileId, A); return true; }
   };
   globalThis.__backendAgentTest = stubs;
@@ -49,7 +50,7 @@ async function harness() {
   let source = await readFile(sourceUrl, 'utf8');
   source = source.replace("'./backend-client.js'", JSON.stringify(new URL('../extension/backend-client.js', import.meta.url).href))
     .replace("import { browserName, capture, listWindows, restoreWindows } from './capture.js';", 'const { browserName, capture, listWindows, restoreWindows } = globalThis.__backendAgentTest;')
-    .replace("import { initProfile, putBatch } from './store.js';", 'const { initProfile, putBatch } = globalThis.__backendAgentTest;');
+    .replace("import { initProfile, putBatch } from './store.js';", 'const { initProfile, putBatch, renameProfile } = globalThis.__backendAgentTest;');
   const agent = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}#${sequence++}`);
   return { agent, storage, calls, stubs };
 }
@@ -162,7 +163,11 @@ test('enrollment uses stable local UUID and browser, stores only Profile credent
   const requests = [];
   globalThis.fetch = async (url, options) => {
     requests.push({ url, options });
-    return { ok: true, json: async () => ({ data: { profile: { id: A, browser: 'Chrome' }, token } }) };
+    const path=new URL(url).pathname;
+    const data=path.endsWith('/heartbeat')?{id:A,browser:'Chrome'}
+      :path.endsWith('/profiles')?{profile:{id:A,browser:'Chrome'},token}
+      :{id:A,browser:'Chrome'};
+    return { ok: true, json: async () => ({ data }) };
   };
   const result = await agent.enrollAgent({ controllerToken, name: ' 日常 ', directory: 'Profile 2' });
   assert.deepEqual(JSON.parse(requests[0].options.body), { id: A, browser: 'Chrome', name: '日常', directory: 'Profile 2' });
@@ -170,6 +175,8 @@ test('enrollment uses stable local UUID and browser, stores only Profile credent
   assert.equal(requests[0].options.headers.Authorization, `Bearer ${controllerToken}`);
   assert.equal(requests[0].options.redirect, 'error');
   assert.equal(requests[0].options.credentials, 'omit');
+  assert.equal(requests.at(-2).url, `http://127.0.0.1:43127/api/v1/profiles/${A}/heartbeat`);
+  assert.equal(requests.at(-1).options.method, 'PATCH');
   assert.equal(storage.backendAgent.token, token);
   assert.equal(JSON.stringify(storage).includes(controllerToken), false);
   assert.equal(JSON.stringify(result).includes(token), false);
@@ -181,7 +188,9 @@ test('existing Profile never rotates token unless replacement explicitly request
   const requests = [];
   globalThis.fetch = async url => {
     requests.push(url);
-    const data = url.endsWith('/token') ? { profileId: A, token } : { profile: { id: A, browser: 'Chrome' } };
+    const data = url.endsWith('/token') ? { profileId: A, token }
+      : url.endsWith('/heartbeat') ? { id:A, browser:'Chrome' }
+      : { profile: { id: A, browser: 'Chrome' } };
     return { ok: true, json: async () => ({ data }) };
   };
   const input = { controllerToken: 'tc_' + 'a'.repeat(43), name: '工作' };
@@ -189,8 +198,9 @@ test('existing Profile never rotates token unless replacement explicitly request
   assert.equal(requests.length, 1);
   assert.equal(storage.backendAgent, undefined);
   await agent.enrollAgent({ ...input, replaceToken: true });
-  assert.equal(requests.length, 3);
-  assert.equal(requests.at(-1), `http://127.0.0.1:43127/api/v1/profiles/${A}/token`);
+  assert.equal(requests.length, 5);
+  assert.equal(requests[2], `http://127.0.0.1:43127/api/v1/profiles/${A}/token`);
+  assert.equal(requests.at(-2), `http://127.0.0.1:43127/api/v1/profiles/${A}/heartbeat`);
   assert.equal(storage.backendAgent.token, token);
 });
 
@@ -208,4 +218,49 @@ test('enrollment rejects wrong origin, metadata and registration response, redac
     assert.equal(storage.backendAgent, undefined);
     if (['origin', 'metadata'].includes(mode)) assert.deepEqual(calls, []);
   }
+});
+
+test('existing Profile-token onboarding verifies local identity, updates metadata, and stores only its credential', async () => {
+  const { agent, storage, calls } = await harness();
+  const result = await agent.connectAgent({
+    baseUrl:'http://127.0.0.1:43127', profileId:A, token, name:'  工作 Profile  ', directory:'Profile 2'
+  });
+  assert.deepEqual(calls, [
+    `/api/v1/profiles/${A}/heartbeat`,
+    `/api/v1/profiles/${A}`
+  ]);
+  assert.equal(result.profileId,A);
+  assert.equal(result.name,'工作 Profile');
+  assert.equal(storage.backendAgent.profileId,A);
+  assert.equal(storage.backendAgent.token,token);
+  assert.equal(JSON.stringify(result).includes(token),false);
+});
+
+test('existing Profile-token onboarding rejects a different UUID or browser before saving', async () => {
+  for(const profile of [{id:B,browser:'Chrome'},{id:A,browser:'Edge'}]){
+    const {agent,storage}=await harness();
+    globalThis.fetch=async()=>({ok:true,status:200,json:async()=>({data:profile})});
+    await assert.rejects(agent.connectAgent({profileId:A,token,name:'工作'}),/不匹配/);
+    assert.equal(storage.backendAgent,undefined);
+  }
+});
+
+test('reconnecting an enrolled extension reuses its live Profile token without rotating it', async () => {
+  const {agent,storage,calls}=await harness();
+  await agent.configureAgent({profileId:A,token});
+  calls.length=0;
+  const requests=[];
+  globalThis.fetch=async(url,options)=>{
+    requests.push({url,method:options.method,body:options.body});
+    const path=new URL(url).pathname;
+    const data=path.endsWith('/heartbeat')?{id:A,browser:'Chrome'}
+      :path.endsWith('/token')?{profileId:A,token:`tp_${A}.${'y'.repeat(43)}`}
+      :path.endsWith('/profiles')?{profile:{id:A,browser:'Chrome'}}
+      :{id:A,browser:'Chrome'};
+    return {ok:true,status:200,json:async()=>({data})};
+  };
+  await agent.enrollAgent({controllerToken:'tc_'+'a'.repeat(43),name:'工作改名'});
+  assert.equal(requests.some(request=>request.url.endsWith('/token')),false);
+  assert.equal(storage.backendAgent.token,token);
+  assert.equal(storage.backendAgent.profileId,A);
 });

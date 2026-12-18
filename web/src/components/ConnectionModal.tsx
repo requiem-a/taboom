@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
+  AlertTriangle,
   CheckCircle2,
   Eye,
   EyeOff,
@@ -8,7 +9,6 @@ import {
   Radio,
   ShieldCheck,
   Terminal,
-  AlertTriangle,
 } from 'lucide-react';
 import { createHttpClient } from '../api/httpClient';
 import { DEFAULT_BASE_URL, normalizeBaseUrl } from '../api/storage';
@@ -93,7 +93,7 @@ export function ConnectionModal({
     if (!token.trim()) {
       setTestError({
         title: '请填写控制端 Bearer 令牌',
-        detail: '连接本机后端需要 controller.token，避免未授权访问。',
+        detail: '连接本机后端需要 .tabloom-data/controller.token 原文。',
       });
       return;
     }
@@ -117,8 +117,8 @@ export function ConnectionModal({
     <Modal
       open={open}
       onClose={onClose}
-      title="连接与运行模式"
-      subtitle="在本机 TabOOM HTTP 守护进程与交互式离线演示数据之间自由切换"
+      title="连接本机后端"
+      subtitle="在本机 TabOOM HTTP 服务 (127.0.0.1:43127) 与离线交互演示模式之间切换"
       size="lg"
       footer={
         <>
@@ -133,7 +133,7 @@ export function ConnectionModal({
               disabled={testing}
             >
               {testing ? <Loader2 size={14} className="spin" /> : <Radio size={14} />}
-              <span>测试 /health & 能力</span>
+              <span>测试连接</span>
             </button>
           ) : null}
           <button
@@ -143,13 +143,13 @@ export function ConnectionModal({
             disabled={testing}
           >
             {testing ? <Loader2 size={14} className="spin" /> : <Plug size={14} />}
-            <span>{mode === 'live' ? '验证并连接本机后端' : '切换到演示模式'}</span>
+            <span>{mode === 'live' ? '验证并连接本机后端' : '切换到 Demo 模式'}</span>
           </button>
         </>
       }
     >
       <div className="row-between" style={{ flexWrap: 'wrap' }}>
-        <div className="segmented" role="tablist" aria-label="连接模式选择">
+        <div className="segmented" role="tablist" aria-label="运行模式">
           <button
             type="button"
             role="tab"
@@ -179,10 +179,12 @@ export function ConnectionModal({
       </div>
 
       {mode === 'demo' ? (
-        <div className="callout callout-brass">
+        <div className="callout callout-info">
           <ShieldCheck size={16} style={{ flexShrink: 0, marginTop: 2 }} />
           <div>
-            <strong>演示模式</strong>内置 3 个浏览器 Profile、4 个归档批次（含跨 Profile 重复 URL、正文摘录与 AI 摘要）、命令生命周期状态（含 <code className="mono">unknown</code> 安全示例）以及 AI 摘要任务队列。所有变更仅保留在当前浏览器内存中，不触发真实网络或浏览器操作。
+            <strong>Demo 演示模式</strong>内置 4 个 Chrome/Edge Profile、6 个归档批次（含跨
+            Profile 重复页面、已保存正文、抽取式摘录与 AI 摘要队列）、命令状态机（含{' '}
+            <code className="mono">unknown</code> 安全示例）。所有交互仅在浏览器内存中模拟，不会触碰真实标签页。
           </div>
         </div>
       ) : (
@@ -208,13 +210,14 @@ export function ConnectionModal({
           <div className="field">
             <label className="field-label" htmlFor="taboom-controller-token">
               <span>控制端 Bearer 令牌 (controller.token)</span>
-              <span className="field-hint">仅通过 Authorization 请求头发送</span>
+              <span className="field-hint">仅通过 Authorization 头发送</span>
             </label>
             <div className="row" style={{ gap: 6 }}>
               <input
                 id="taboom-controller-token"
                 type={showToken ? 'text' : 'password'}
                 className="input input-mono"
+                style={{ flex: 1 }}
                 value={token}
                 onChange={(e) => {
                   setToken(e.target.value);
@@ -226,7 +229,7 @@ export function ConnectionModal({
               <button
                 type="button"
                 className="btn btn-secondary btn-icon"
-                style={{ width: 38, height: 38, flexShrink: 0 }}
+                style={{ width: 34, height: 34, flexShrink: 0 }}
                 onClick={() => setShowToken((prev) => !prev)}
                 aria-label={showToken ? '隐藏令牌' : '显示令牌'}
               >
@@ -241,20 +244,20 @@ export function ConnectionModal({
               checked={rememberToken}
               onChange={(e) => setRememberToken(e.target.checked)}
             />
-            <span>
-              <strong>在此设备记住令牌</strong>
-              <span className="text-muted text-sm" style={{ display: 'block' }}>
-                默认仅保存在当前标签页会话（sessionStorage）；勾选后会写入本机 localStorage 方便下次打开。
-              </span>
-            </span>
+            <div>
+              <div style={{ fontWeight: 600, fontSize: 13 }}>在此设备记住令牌</div>
+              <div className="text-xs text-muted">
+                默认仅保存在当前标签页会话（sessionStorage）；勾选后写入 localStorage 便于下次打开。
+              </div>
+            </div>
           </label>
 
           {testError ? (
-            <div className="callout callout-danger">
+            <div className="callout callout-danger" role="alert">
               <AlertTriangle size={16} style={{ flexShrink: 0, marginTop: 2 }} />
               <div>
                 <strong>{testError.title}</strong>
-                <div className="mono text-xs" style={{ marginTop: 4, opacity: 0.9 }}>
+                <div className="mono text-xs" style={{ marginTop: 3, opacity: 0.9 }}>
                   {testError.detail}
                 </div>
               </div>
@@ -262,7 +265,7 @@ export function ConnectionModal({
           ) : null}
 
           {testResult ? (
-            <div className="callout callout-mint">
+            <div className="callout callout-emerald">
               <CheckCircle2 size={16} style={{ flexShrink: 0, marginTop: 2 }} />
               <div className="stack-xs" style={{ flex: 1 }}>
                 <div>
@@ -270,41 +273,43 @@ export function ConnectionModal({
                   <span className="mono">{testResult.health.status}</span> · 版本{' '}
                   <span className="mono">v{testResult.health.version}</span>
                 </div>
-                <div className="row-wrap text-xs" style={{ marginTop: 2 }}>
+                <div className="row-wrap text-xs">
                   <span className="mono-pill">
-                    单批上限 {formatNumber(testResult.capabilities.archive.maxTabs)} 标签 /{' '}
+                    上限 {formatNumber(testResult.capabilities.archive.maxTabs)} 标签 /{' '}
                     {testResult.capabilities.archive.maxWindows} 窗口
                   </span>
                   <span className="mono-pill">
-                    正文 {formatNumber(testResult.capabilities.archive.maxTextCharsPerTab)} 字 / 体上限{' '}
-                    {formatBytes(testResult.capabilities.archive.maxBodyBytes)}
+                    体上限 {formatBytes(testResult.capabilities.archive.maxBodyBytes)}
                   </span>
                   <span className="mono-pill">
-                    原 Profile 恢复:{' '}
-                    {testResult.capabilities.restore.originalProfileOnly ? '强制' : '否'}
-                  </span>
-                  <span className="mono-pill">
-                    AI 输入 {formatNumber(testResult.capabilities.summaries.maxInputChars)} 字 · 并发{' '}
-                    {testResult.capabilities.summaries.concurrency}
+                    AI 输入 {formatNumber(testResult.capabilities.summaries.maxInputChars)} 字
                   </span>
                 </div>
               </div>
             </div>
           ) : null}
 
-          <div className="card card-padded stack-sm" style={{ background: 'var(--bg-paper)' }}>
+          <div
+            className="stack-sm"
+            style={{
+              padding: '12px 14px',
+              borderRadius: 'var(--radius-md)',
+              background: 'var(--bg-surface-subtle)',
+              border: '1px solid var(--border-subtle)',
+            }}
+          >
             <div className="row-between">
               <span className="row text-sm" style={{ fontWeight: 600 }}>
-                <Terminal size={14} color="var(--accent-leaf)" />
-                <span>本机启动命令（允许当前前端 Origin）</span>
+                <Terminal size={14} style={{ color: 'var(--accent-primary)' }} />
+                <span>启动本机服务（放行当前前端 Origin）</span>
               </span>
-              <CopyButton value={startCmd} label="复制启动命令" />
+              <CopyButton value={startCmd} label="复制命令" />
             </div>
             <pre className="code-block" style={{ margin: 0 }}>
               {startCmd}
             </pre>
-            <div className="row-between" style={{ marginTop: 4 }}>
-              <span className="text-xs text-muted">查看控制端令牌（仅在可信本机终端运行）：</span>
+            <div className="row-between">
+              <span className="text-xs text-muted">查看本机控制令牌：</span>
               <CopyButton value={tokenCmd} label="复制命令" />
             </div>
             <pre className="code-block" style={{ margin: 0 }}>

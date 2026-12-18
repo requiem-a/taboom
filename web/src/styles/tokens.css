@@ -1,68 +1,100 @@
+/* ==========================================================================
+   TabOOM Web Workbench — Arctic Precision Design Tokens
+   Cool silver-mist canvas, crisp white surfaces, Cobalt Blue accent,
+   Emerald live telemetry, and structured tabular typography.
+   ========================================================================== */
+
 :root {
-  /* Palette — Pure White Archival Workbench */
-  --bg-paper: #FFFFFF;
-  --bg-paper-deep: #F6F7F9;
+  /* Surface Hierarchy */
+  --bg-canvas: #F3F5F8;
+  --bg-sidebar: #F6F7FA;
+  --bg-topbar: #FAFBFC;
   --bg-surface: #FFFFFF;
-  --bg-elevated: #FFFFFF;
-  --bg-sidebar: #FFFFFF;
-  --bg-sidebar-deep: #FAFAFB;
-  --bg-sidebar-hover: #F3F4F6;
-  --bg-sidebar-active: #EDF5F1;
+  --bg-surface-subtle: #F8FAFC;
+  --bg-surface-hover: #F1F5F9;
+  --bg-rail: #F9FAFC;
 
-  --ink-primary: #111827;
-  --ink-secondary: #4B5563;
-  --ink-muted: #6B7280;
+  /* Ink / Typography Hierarchy */
+  --ink-primary: #0F172A;
+  --ink-secondary: #475569;
+  --ink-muted: #7B8798;
+  --ink-subtle: #94A3B8;
   --ink-inverse: #FFFFFF;
-  --ink-inverse-muted: rgba(255, 255, 255, 0.72);
 
-  --line-subtle: #E5E7EB;
-  --line-strong: #D1D5DB;
-  --line-inverse: rgba(255, 255, 255, 0.14);
+  /* Borders & Hairlines */
+  --border-subtle: #E7EBF1;
+  --border-default: #DAE0E9;
+  --border-strong: #C5CEDB;
+  --tree-line: #D6DCE6;
 
-  --accent-leaf: #1F5144;
-  --accent-leaf-hover: #173E34;
-  --accent-mint: #E6F3ED;
-  --accent-mint-ink: #164437;
+  /* Primary Accent: Cobalt Blue */
+  --blue-50: #EFF6FF;
+  --blue-100: #DBEAFE;
+  --blue-200: #BFDBFE;
+  --blue-500: #3B82F6;
+  --blue-600: #2563EB;
+  --blue-700: #1D4ED8;
+  --accent-primary: #2563EB;
+  --accent-primary-hover: #1D4ED8;
+  --accent-primary-soft: rgba(37, 99, 235, 0.09);
+  --accent-primary-ring: rgba(37, 99, 235, 0.22);
+  --accent-gradient: linear-gradient(180deg, #3B82F6 0%, #2563EB 100%);
+  --accent-gradient-hover: linear-gradient(180deg, #2563EB 0%, #1D4ED8 100%);
 
-  --accent-signal: #D95D39;
-  --accent-signal-hover: #BF4B2A;
-  --accent-signal-soft: #FDF0EC;
-  --accent-signal-ink: #9E381A;
+  /* Semantic Telemetry */
+  --emerald-50: #ECFDF5;
+  --emerald-100: #D1FAE5;
+  --emerald-200: #A7F3D0;
+  --emerald-500: #10B981;
+  --emerald-600: #059669;
+  --emerald-700: #047857;
 
-  --accent-brass: #B8802E;
-  --accent-brass-soft: #FEF7EB;
-  --accent-brass-ink: #7F5518;
+  --amber-50: #FFFBEB;
+  --amber-200: #FDE68A;
+  --amber-600: #D97706;
+  --amber-700: #B45309;
 
-  --danger: #B33A2E;
-  --danger-hover: #962C22;
-  --danger-soft: #FDF0EE;
+  --orange-50: #FFF7ED;
+  --orange-200: #FED7AA;
+  --orange-600: #EA580C;
+  --orange-700: #C2410C;
 
-  --info: #2C5E7A;
-  --info-soft: #EDF5FA;
+  --rose-50: #FEF2F2;
+  --rose-200: #FECACA;
+  --rose-600: #DC2626;
+  --rose-700: #B91C1C;
 
-  /* Typography */
-  --font-display: "Fraunces", "Noto Serif SC", Georgia, "Times New Roman", serif;
-  --font-sans: "Plus Jakarta Sans", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --violet-50: #F5F3FF;
+  --violet-200: #DDD6FE;
+  --violet-600: #7C3AED;
 
-  /* Radius & Elevation */
-  --radius-xs: 4px;
-  --radius-sm: 6px;
-  --radius-md: 10px;
+  /* Typography Stacks */
+  --font-display: 'Plus Jakarta Sans', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  --font-sans: 'IBM Plex Sans', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, 'Cascadia Code', monospace;
+
+  /* Radii */
+  --radius-xs: 6px;
+  --radius-sm: 8px;
+  --radius-md: 11px;
   --radius-lg: 14px;
-  --radius-pill: 999px;
+  --radius-full: 9999px;
 
-  --shadow-xs: 0 1px 2px rgba(17, 24, 39, 0.04);
-  --shadow-sm: 0 2px 6px rgba(17, 24, 39, 0.05), 0 1px 2px rgba(17, 24, 39, 0.03);
-  --shadow-md: 0 10px 28px rgba(17, 24, 39, 0.08), 0 2px 6px rgba(17, 24, 39, 0.04);
-  --shadow-lg: 0 24px 56px rgba(17, 24, 39, 0.16), 0 6px 16px rgba(17, 24, 39, 0.06);
+  /* Elevation Shadows */
+  --shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.04);
+  --shadow-sm: 0 1px 3px rgba(15, 23, 42, 0.05), 0 1px 2px rgba(15, 23, 42, 0.03);
+  --shadow-md: 0 8px 24px -6px rgba(15, 23, 42, 0.09), 0 2px 6px -1px rgba(15, 23, 42, 0.04);
+  --shadow-lg: 0 20px 44px -12px rgba(15, 23, 42, 0.16), 0 4px 12px -2px rgba(15, 23, 42, 0.06);
+  --shadow-blue: 0 2px 8px rgba(37, 99, 235, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.2);
 
   /* Layout Dimensions */
-  --sidebar-width: 268px;
-  --topbar-height: 62px;
+  --topbar-height: 56px;
+  --sidebar-width: 244px;
+  --rail-width: 42px;
+  --inspector-width: 456px;
 
   /* Motion */
-  --ease-archival: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
   --duration-fast: 140ms;
-  --duration-base: 200ms;
+  --duration-base: 220ms;
 }

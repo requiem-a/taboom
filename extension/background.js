@@ -1,4 +1,5 @@
-import {agentStatus,clearAgent,enrollAgent,pollOnce} from './backend-agent.js';
+import {agentStatus,clearAgent,connectAgent,enrollAgent,pollOnce} from './backend-agent.js';
+import {openDashboard} from './dashboard.js';
 
 const ALARM='tabloom-backend';
 async function reconcileAgent(){
@@ -20,25 +21,20 @@ chrome.runtime.onMessage.addListener((message,sender,respond)=>{
   const actions={
     status:()=>agentStatus(),
     enroll:()=>enrollAgent(message.settings),
+    connect:()=>connectAgent(message.settings),
     clear:()=>clearAgent(),
     poll:()=>pollOnce()
   };
   const action=actions[message.action];
   if(!action){respond({error:'Unsupported backend action'});return;}
-  Promise.resolve().then(action).then(data=>respond({data}),()=>respond({error:'Backend action was not completed'}));
+  Promise.resolve().then(action).then(data=>respond({data}),error=>respond({
+    error:{
+      code:typeof error?.code==='string'?error.code:'BACKEND_ACTION_FAILED',
+      message:typeof error?.message==='string'?error.message:'Backend action was not completed'
+    }
+  }));
   return true;
 });
 reconcileAgent().catch(()=>{});
 
-// Temporary developer workbench. A replacement frontend can use the backend API.
-chrome.action.onClicked.addListener(async () => {
-  const url = chrome.runtime.getURL('index.html');
-  const current = (await chrome.tabs.query({})).find(t => !t.incognito && t.url?.split('#')[0] === url);
-  if (current) {
-    await chrome.windows.update(current.windowId, {focused:true});
-    await chrome.tabs.update(current.id, {active:true});
-    await chrome.tabs.sendMessage(current.id, {type:'refresh'}).catch(() => {});
-  } else {
-    await chrome.tabs.create({url});
-  }
-});
+chrome.action.onClicked.addListener(openDashboard);

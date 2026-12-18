@@ -13,7 +13,7 @@ const deps = (files = [chrome, edge, profile, edgeProfile]) => ({ env, exists: v
 test('launch plans use only standard executable paths and the fixed dashboard', () => {
   assert.deepEqual(launchPlan({ browser: 'Chrome', directory: 'Profile 2' }, deps()), { executable: chrome, args: ['--profile-directory=Profile 2', DASHBOARD_URL] });
   assert.deepEqual(launchPlan({ browser: 'Edge', directory: 'Default' }, deps()), { executable: edge, args: ['--profile-directory=Default', DASHBOARD_URL] });
-  assert.match(DASHBOARD_URL, /^chrome-extension:\/\/idmhanbmflcepmihpaclmdiaekddehhm\/index.html#inbox$/);
+  assert.equal(DASHBOARD_URL, 'http://localhost:5173/');
 });
 
 test('requests cannot supply arbitrary URLs, flags, paths or nonexistent profiles', () => {

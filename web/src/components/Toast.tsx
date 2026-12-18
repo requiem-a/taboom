@@ -1,81 +1,110 @@
-import { useCallback, useMemo, useState } from 'react';
-import { AlertTriangle, CheckCircle2, Info, X, XCircle } from 'lucide-react';
-import type { ToastApi, ToastMessage, ToastTone } from '../types/views';
-import { generateUuid } from '../api/idempotency';
+import { useCallback, useMemo, useRef, useState } from 'react';
+import { AlertCircle, AlertTriangle, CheckCircle2, Info, X } from 'lucide-react';
+import type { ToastApi } from '../types/views';
 
-const AUTO_DISMISS_MS = 4600;
+export type ToastTone = 'success' | 'error' | 'warning' | 'info';
 
-export function useToast(): { toasts: ToastMessage[]; toast: ToastApi } {
-  const [toasts, setToasts] = useState<ToastMessage[]>([]);
+export interface ToastItem {
+  id: string;
+  tone: ToastTone;
+  title: string;
+  description?: string;
+}
+
+export function useToast() {
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const seqRef = useRef(0);
 
   const dismiss = useCallback((id: string) => {
     setToasts((prev) => prev.filter((item) => item.id !== id));
   }, []);
 
-  const show = useCallback(
-    (tone: ToastTone, title: string, detail?: string) => {
-      const id = generateUuid();
-      setToasts((prev) => [...prev.slice(-3), { id, tone, title, detail }]);
+  const push = useCallback(
+    (tone: ToastTone, title: string, description?: string) => {
+      const id = `toast-${++seqRef.current}`;
+      setToasts((prev) => [...prev.slice(-3), { id, tone, title, description }]);
       window.setTimeout(() => {
-        dismiss(id);
-      }, tone === 'error' ? 6800 : AUTO_DISMISS_MS);
+        setToasts((prev) => prev.filter((item) => item.id !== id));
+      }, tone === 'error' ? 5200 : 3800);
     },
-    [dismiss]
+    []
   );
 
-  const toast = useMemo<ToastApi>(
+  const toast = useMemo<ToastApi & { dismiss: (id: string) => void }>(
     () => ({
-      show,
-      success: (title, detail) => show('success', title, detail),
-      error: (title, detail) => show('error', title, detail),
-      info: (title, detail) => show('info', title, detail),
-      warning: (title, detail) => show('warning', title, detail),
+      success: (title, description) => push('success', title, description),
+      error: (title, description) => push('error', title, description),
+      warning: (title, description) => push('warning', title, description),
+      info: (title, description) => push('info', title, description),
       dismiss,
     }),
-    [show, dismiss]
+    [push, dismiss]
   );
 
   return { toasts, toast };
-}
-
-function ToneIcon({ tone }: { tone: ToastTone }) {
-  if (tone === 'success') return <CheckCircle2 size={17} color="#1E7A56" />;
-  if (tone === 'error') return <XCircle size={17} color="#B33A2E" />;
-  if (tone === 'warning') return <AlertTriangle size={17} color="#D95D39" />;
-  return <Info size={17} color="#235347" />;
 }
 
 export function ToastViewport({
   toasts,
   onDismiss,
 }: {
-  toasts: ToastMessage[];
+  toasts: ToastItem[];
   onDismiss: (id: string) => void;
 }) {
   if (toasts.length === 0) return null;
 
   return (
-    <div className="toast-stack" role="status" aria-live="polite">
-      {toasts.map((item) => (
-        <div key={item.id} className={`toast-item toast-item-${item.tone}`}>
-          <div style={{ marginTop: 1, flexShrink: 0 }}>
-            <ToneIcon tone={item.tone} />
+    <div className="toast-viewport" role="status" aria-live="polite">
+      {toasts.map((item) => {
+        const Icon =
+          item.tone === 'success'
+            ? CheckCircle2
+            : item.tone === 'error'
+              ? AlertCircle
+              : item.tone === 'warning'
+                ? AlertTriangle
+                : Info;
+        const iconColor =
+          item.tone === 'success'
+            ? 'var(--emerald-600)'
+            : item.tone === 'error'
+              ? 'var(--rose-600)'
+              : item.tone === 'warning'
+                ? 'var(--amber-600)'
+                : 'var(--accent-primary)';
+
+        return (
+          <div key={item.id} className={`toast-item toast-${item.tone}`}>
+            <Icon size={16} style={{ color: iconColor, flexShrink: 0, marginTop: 2 }} />
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--ink-primary)' }}>
+                {item.title}
+              </div>
+              {item.description ? (
+                <div
+                  style={{
+                    fontSize: 12,
+                    color: 'var(--ink-secondary)',
+                    marginTop: 2,
+                    wordBreak: 'break-word',
+                  }}
+                >
+                  {item.description}
+                </div>
+              ) : null}
+            </div>
+            <button
+              type="button"
+              className="btn btn-ghost btn-icon"
+              style={{ width: 22, height: 22 }}
+              onClick={() => onDismiss(item.id)}
+              aria-label="关闭通知"
+            >
+              <X size={13} />
+            </button>
           </div>
-          <div className="toast-content">
-            <div className="toast-title">{item.title}</div>
-            {item.detail ? <div className="toast-detail">{item.detail}</div> : null}
-          </div>
-          <button
-            type="button"
-            className="btn btn-ghost btn-icon"
-            style={{ width: 24, height: 24 }}
-            onClick={() => onDismiss(item.id)}
-            aria-label="关闭通知"
-          >
-            <X size={14} />
-          </button>
-        </div>
-      ))}
+        );
+      })}
     </div>
   );
 }

@@ -122,7 +122,7 @@ const { counts, sites } = envelope.data
 
 [backend-client.js](../extension/backend-client.js) 提供每个 Profile 的 HTTP 客户端，包括 `heartbeat`、`uploadBatch`、`claim`、`start`、`heartbeatCommand`、`complete` 和 `fetchBatch`。客户端校验 Profile 归属，上传只有收到 `persisted: true` 且来源匹配才视为保存成功。
 
-[backend-agent.js](../extension/backend-agent.js) 提供 `enrollAgent`、`configureAgent`、`clearAgent`、`agentStatus` 和 `pollOnce`。模块本身不会因为导入自动联网。下面展示手动注入该 Profile 令牌及主动轮询，已安装扩展的后台也会根据启用配置安排轮询。
+[backend-agent.js](../extension/backend-agent.js) 提供 `enrollAgent`、`connectAgent`、`configureAgent`、`clearAgent`、`agentStatus` 和 `pollOnce`。模块本身不会因为导入自动联网。它用扩展本机保存的稳定 UUID 完成首次登记，或验证同一 UUID 的既有 Profile 令牌后保存连接配置。下面展示手动调用和主动轮询，已安装扩展的后台也会根据启用配置安排轮询。
 
 ```javascript
 const { initProfile } = await import('./store.js')
@@ -143,9 +143,9 @@ const status = await agentStatus()
 
 `configureAgent` 将这个 Profile 的连接参数和 Profile 令牌保存到它自己的 `chrome.storage.local`。`agentStatus` 只返回安全状态，不返回令牌。`pollOnce` 领取并执行一次任务，模块内锁防止同一 Profile 并行重复领取。它会先等待 `start` 确认，再执行浏览器操作，并按约 20 秒间隔延长执行期限。
 
-也可以用 `enrollAgent({ baseUrl, controllerToken, name, directory, replaceToken: false })` 完成首次登记和 Profile 令牌保存。它使用稳定的本地 UUID，控制端令牌只用于这次登记，不保存、不回传。若 Profile 已登记但没有可用的原令牌，默认抛出 `PROFILE_TOKEN_REPLACEMENT_REQUIRED`，必须由用户明确选择 `replaceToken: true` 才轮换旧令牌。
+也可以用 `enrollAgent({ baseUrl, controllerToken, name, directory, replaceToken: false })` 完成首次登记和 Profile 令牌保存。它使用稳定的本地 UUID，控制端令牌只用于这次登记，不保存、不回传。若 Profile 已登记且本机已保存有效令牌，会验证它并继续连接。若服务端 Profile 已登记但本机没有可用令牌，默认抛出 `PROFILE_TOKEN_REPLACEMENT_REQUIRED`，必须由用户明确选择 `replaceToken: true` 才轮换旧令牌。单独接入已存在的 Profile 可用 `connectAgent({ baseUrl, profileId, token, name, directory })`，它先通过同 Profile 心跳核对浏览器身份，再同步显示名称和启动目录。
 
-实际扩展后台通过 `chrome.runtime.sendMessage` 接收接入操作，只允许扩展自身页面调用。
+实际扩展后台通过 `chrome.runtime.sendMessage` 接收接入操作，只允许扩展自身页面调用。操作支持 `enroll`、`connect`、`status`、`poll` 和 `clear`。本机服务的可选 HTTP 权限应在连接点击中由扩展页面申请，页面不应存储 Profile 令牌。
 
 ```javascript
 // 先从用户手势请求 http://127.0.0.1/* 权限，再发送登记。
@@ -264,7 +264,7 @@ HTTP 201 的 `data` 包含 `{ batch, persisted: true }`。这个确认在同一�
 
 Profile 令牌省略 `profileId` 时仍自动限定为自身，提供别人的 ID 返回 403。控制端省略它表示全部来源。
 
-`pages.query` 最多 1000 字符，进行中文、英文规范化子串搜索，多个空白分隔词按 AND 组合。搜索覆盖标题、URL、摘要和已存正文。`site` 最多 255 字符，使用规范化主机名，例如 `example.com`。
+`pages.query` 最多 1000 字符、最多 32 个空白分隔词，进行中文、英文规范化子串搜索，多个词按 AND 组合。搜索覆盖标题、URL、摘要和已存正文。SQL 查询先筛匹配页面，再读取当前页的出现记录。页面按最近归档时间倒序，同一时间按 URL 身份的二进制顺序排列。`site` 最多 255 字符，使用规范化主机名，例如 `example.com`。
 
 批次和页面分页的 `data` 具有 `items` 和 `nextCursor`。页面列表另有 `counts`。没有下一页时 `nextCursor` 为 null。游标不透明，应原样传回同一个接口并保留筛选条件，不要跨接口复用。`includeText=true` 只用于批次和单标签详情，列表默认不加载正文。
 
@@ -425,7 +425,7 @@ SQLite 保存在本机，记录中可能包含完整 URL、标题、正文及摘
 
 测试没有使用用户现有 Profile。测试用扩展副本预先加入本机服务访问权限，因此没有覆盖可选权限弹窗的授权过程。实际 Microsoft Edge 可执行文件、Windows wake 的真实浏览器启动、真实 AI 提供商、目标浏览器完全离线后的唤起，以及大文库内存和查询规模仍未验证。通过临时 Chromium 测试不能据此宣称这些范围已经完成。
 
-正文按需加载降低日常面板内存占用。当前去重和统计仍会聚合较多归档元数据，超大文库的内存和查询性能尚未基准测试。可继续加入 SQL 聚合、增量索引、流式导出和更严格的响应分页，具体规模应以实测决定。
+正文按需加载降低日常面板内存占用。页面去重、计数和站点统计在 SQLite 聚合，页面接口只读取当前页的出现记录，临时匹配表写入文件，SQLite 页面缓存限制为 8 MiB。仍需根据目标数据规模测量实际磁盘数据库上的查询和响应时间。
 
 当前没有云端同步服务、账号系统、自动访问时长追踪或网页完整状态恢复。可选助手暂仅支持 Windows 的 Chrome/Edge 标准安装和默认 User Data。接口开发应继续围绕原 Profile 路由、保存确认和明确用户动作，不要通过额外自动化绕过这些保证。
 

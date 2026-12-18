@@ -1,6 +1,6 @@
 # 可选的 Windows Profile 启动助手
 
-这个助手让 TabOOM 从当前面板唤起已经连接过的 Chrome 或 Edge Profile。目标 Profile 还没有运行时也可以使用。助手只打开该 Profile 中固定的 TabOOM 收件面板，由目标扩展处理后续请求。
+网页控制台的「唤起配置」由本机服务直接执行，无需安装本助手。以下是保留的原生消息接口说明。
 
 助手不会接收网页地址，也不会在当前 Profile 打开目标网页。它没有常驻服务，不会扫描 Profile、修改 Cookie 或操作浏览器数据文件。只有你在 TabOOM 中明确点击启动时，它才检查指定的标准 Profile 目录是否存在并启动浏览器。
 
@@ -16,7 +16,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
 
 安装只作用于当前 Windows 用户。脚本将助手复制到 `%LOCALAPPDATA%\Tabloom\helper`，记录 Node.js 的完整路径，并在当前用户的 Chrome、Edge 原生消息注册项中登记 `com.tabloom.launcher`。不需要管理员权限。安装过程不会检查或启动任何 Profile。
 
-然后在 TabOOM 设置中开启可选助手，并允许扩展使用本机消息权限。你可以在安装前阅读脚本。本项目的开发和测试过程没有替你运行安装脚本。
+当前扩展选项没有助手开关。以下接口仅供维护已集成原生消息的客户端使用。
 
 ## 配置 Profile
 
@@ -26,9 +26,9 @@ Chrome 的标准目录为 `%LOCALAPPDATA%\Google\Chrome\User Data`，Edge 为 `%
 
 ## 使用范围
 
-启动成功只说明浏览器接受了启动请求。面板必须等目标 Profile 的扩展实际连接之后，才能确认它准备好处理操作。浏览器策略、扩展尚未加载或命令行页面限制都可能使收件面板没有自动打开。此时请手动打开目标 Profile，点击其 TabOOM 图标即可。
+启动成功只说明浏览器接受了启动请求。面板必须等目标 Profile 的扩展实际连接之后，才能确认它准备好处理操作。浏览器策略、扩展尚未加载或命令行页面限制都可能使网页控制台没有自动打开。此时请手动打开目标 Profile，点击其 TabOOM 图标即可。
 
-助手仅用固定扩展地址 `chrome-extension://idmhanbmflcepmihpaclmdiaekddehhm/index.html#inbox` 启动。它本身不会保存、关闭、恢复或摘要标签页。
+助手仅用固定控制台地址 `http://localhost:5173/` 启动。它本身不会保存、关闭、恢复或摘要标签页。
 
 ## 卸载
 

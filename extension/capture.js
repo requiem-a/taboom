@@ -1,11 +1,12 @@
 import { extractPage } from './extractor.js';
+import { isDashboard } from './dashboard.js';
 
 const READ_TIMEOUT = 5000;
 const CONCURRENCY = 3;
 const safeUrl = (value) => {
   try {
     const url = new URL(value);
-    return ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password;
+    return ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password && !isDashboard(url);
   }
   catch { return false; }
 };

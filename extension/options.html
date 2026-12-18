@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TabOOM · 扩展选项</title>
+  <link rel="icon" href="icon32.png">
+  <script type="module" src="options.js"></script>
+  <style>
+    :root { font: 15px/1.6 system-ui, sans-serif; color: #17243b; background: #f6f8fc }
+    main { max-width: 520px; margin: 6vh auto; padding: 32px; background: white; border: 1px solid #dce3ef; border-radius: 16px }
+    header, footer { display: flex; align-items: center; gap: 12px; flex-wrap: wrap }
+    h1 { font-size: 21px; margin: 0 }
+    p, small { color: #516078; overflow-wrap: anywhere }
+    label { display: block; margin: 14px 0; font-weight: 500 }
+    input:not([type=checkbox]), button { font: inherit; border: 1px solid #cbd5e1; border-radius: 8px; padding: 8px 12px }
+    input:not([type=checkbox]) { display: block; box-sizing: border-box; width: 100%; margin-top: 5px }
+    input[type=checkbox] { margin: 0 6px 0 0 }
+    button { cursor: pointer; background: white; color: #204a9f }
+    button[type=submit] { background: #225bd3; color: white; border-color: #225bd3 }
+    button:disabled { opacity: .55; cursor: wait }
+    footer { border-top: 1px solid #e2e8f0; margin-top: 24px; padding-top: 18px }
+    [role=status] { color: #006855 }
+    [role=status][data-error] { color: #b42318 }
+  </style>
+</head>
+<body>
+  <main>
+    <header><img src="icon48.png" width="36" height="36" alt=""><h1>连接当前浏览器到 TabOOM</h1></header>
+    <p>每个浏览器个人资料只需登记一次。连接后，扩展会在后台接收本机控制台的归档和恢复命令。</p>
+    <form id="setup" autocomplete="off">
+      <label>个人资料名称<input id="name" required maxlength="100"></label>
+      <label>本机服务端口<input id="port" type="number" min="1" max="65535" value="43127" required></label>
+      <small>使用 127.0.0.1，端口须与网页控制台填写的后端端口一致。</small>
+      <label>控制令牌<input id="token" type="password" required autocomplete="off" placeholder="粘贴 controller.token 的内容"></label>
+      <small>控制令牌仅用于本次登记。扩展只保存当前个人资料的专属令牌。</small>
+      <label><input id="websites" type="checkbox">允许读取普通网站正文及检查关闭前的编辑状态</label>
+      <p>不勾选时仅申请本机访问权限。已授予的网站权限可在浏览器的扩展管理页调整。</p>
+      <button type="submit" disabled>连接本机服务</button>
+    </form>
+    <p id="status" role="status"></p>
+    <footer>
+      <button id="open">打开网页控制台</button>
+      <button id="export">导出当前 Profile</button>
+      <small>导出的本地归档含网址、已存正文和摘要，请妥善保管。</small>
+    </footer>
+  </main>
+</body>
+</html>

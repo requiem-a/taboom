@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 export const HOST_NAME = 'com.tabloom.launcher';
 export const EXTENSION_ID = 'idmhanbmflcepmihpaclmdiaekddehhm';
 export const ALLOWED_ORIGIN = `chrome-extension://${EXTENSION_ID}/`;
-export const DASHBOARD_URL = `${ALLOWED_ORIGIN}index.html#inbox`;
+export const DASHBOARD_URL = 'http://localhost:5173/';
 const MAX_MESSAGE = 8192;
 
 function validRequest(request) {

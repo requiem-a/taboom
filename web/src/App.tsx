@@ -1,26 +1,48 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  BookOpen,
-  Layers,
-  LayoutDashboard,
-  Menu,
-  Plug,
+  Archive,
+  Bell,
+  ChevronLeft,
+  ChevronRight,
+  Download,
+  Folder,
+  Globe,
+  HelpCircle,
+  Home,
+  PanelLeft,
+  Plus,
+  Radio,
   Search,
-  Settings2,
+  ShieldAlert,
+  SlidersHorizontal,
   Sparkles,
-  TerminalSquare,
-  Users,
+  Terminal,
   X,
 } from 'lucide-react';
 import { createDemoClient } from './api/demoClient';
 import { createHttpClient } from './api/httpClient';
 import { loadConnectionConfig, saveConnectionConfig } from './api/storage';
 import { ConnectionModal } from './components/ConnectionModal';
+import { QuickCaptureModal } from './components/QuickCaptureModal';
+import { RightInspectorDock } from './components/TabInspectorDrawer';
 import { ToastViewport, useToast } from './components/Toast';
-import { BrandMark } from './components/ui';
-import type { Capabilities, ConnectionConfig, Profile, TabOomClient } from './types/api';
-import type { NavigateOptions, NavRoute, ViewContext } from './types/views';
-import { getProfilePresence, humanizeApiError } from './utils/format';
+import { BrowserIcon, SiteGlyph, StatusBadge } from './components/ui';
+import type {
+  Capabilities,
+  Command,
+  ConnectionConfig,
+  Profile,
+  Site,
+  TabOomClient,
+} from './types/api';
+import type { NavigateOptions, NavRoute, TabInspectorTarget, ViewContext } from './types/views';
+import {
+  formatBytes,
+  formatNumber,
+  formatRelativeTime,
+  getProfilePresence,
+  humanizeApiError,
+} from './utils/format';
 import { BatchesView } from './views/BatchesView';
 import { CommandsView } from './views/CommandsView';
 import { OverviewView } from './views/OverviewView';
@@ -28,37 +50,60 @@ import { PagesView } from './views/PagesView';
 import { ProfilesView } from './views/ProfilesView';
 import { SummariesView } from './views/SummariesView';
 
-interface NavItemDef {
+interface NavDef {
   route: NavRoute;
   label: string;
-  icon: typeof LayoutDashboard;
+  icon: typeof Home;
 }
 
-const NAV_ITEMS: NavItemDef[] = [
-  { route: 'overview', label: '总览', icon: LayoutDashboard },
-  { route: 'pages', label: '网页库', icon: BookOpen },
-  { route: 'batches', label: '归档批次', icon: Layers },
-  { route: 'profiles', label: '浏览器配置', icon: Users },
-  { route: 'commands', label: '命令中心', icon: TerminalSquare },
+const NAV_ITEMS: NavDef[] = [
+  { route: 'overview', label: '总览', icon: Home },
+  { route: 'pages', label: '网页库', icon: Folder },
+  { route: 'batches', label: '归档批次', icon: Archive },
+  { route: 'profiles', label: '浏览器配置', icon: Globe },
+  { route: 'commands', label: '命令中心', icon: Terminal },
   { route: 'summaries', label: 'AI 摘要', icon: Sparkles },
 ];
 
 export function App() {
   const [config, setConfig] = useState<ConnectionConfig>(() => loadConnectionConfig());
-  const [route, setRoute] = useState<NavRoute>('overview');
+  const [historyStack, setHistoryStack] = useState<NavRoute[]>(['overview']);
+  const [historyIndex, setHistoryIndex] = useState<number>(0);
+
+  const [sidebarOpen, setSidebarOpen] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth > 768 : true
+  );
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [selectedProfileId, setSelectedProfileId] = useState<string>('');
+  const [profileSites, setProfileSites] = useState<Site[]>([]);
+  const [recentCommands, setRecentCommands] = useState<Command[]>([]);
+
   const [globalQuery, setGlobalQuery] = useState<string>('');
   const [searchDraft, setSearchDraft] = useState<string>('');
   const [selectedSite, setSelectedSite] = useState<string>('');
+  const [focusedBatchId, setFocusedBatchId] = useState<string>('');
+  const [refreshDataEpoch, setRefreshDataEpoch] = useState<number>(0);
+
   const [capabilities, setCapabilities] = useState<Capabilities | null>(null);
   const [connectionOk, setConnectionOk] = useState<boolean>(true);
+
   const [connectionModalOpen, setConnectionModalOpen] = useState<boolean>(false);
-  const [mobileNavOpen, setMobileNavOpen] = useState<boolean>(false);
+  const [captureModalOpen, setCaptureModalOpen] = useState<boolean>(false);
+  const [captureInitialProfileId, setCaptureInitialProfileId] = useState<string | undefined>(
+    undefined
+  );
+
+  const [inspectorOpen, setInspectorOpen] = useState<boolean>(false);
+  const [inspectedTarget, setInspectedTarget] = useState<TabInspectorTarget | null>(null);
+
+  const [bellOpen, setBellOpen] = useState<boolean>(false);
+  const [helpOpen, setHelpOpen] = useState<boolean>(false);
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const demoClientRef = useRef<TabOomClient | null>(null);
   const { toasts, toast } = useToast();
+
+  const route = historyStack[historyIndex] ?? 'overview';
 
   const client = useMemo<TabOomClient>(() => {
     if (config.mode === 'demo') {
@@ -70,10 +115,18 @@ export function App() {
     return createHttpClient(config.baseUrl, config.token);
   }, [config.mode, config.baseUrl, config.token]);
 
+  const bumpDataEpoch = useCallback(() => {
+    setRefreshDataEpoch((n) => n + 1);
+  }, []);
+
   const refreshProfiles = useCallback(async () => {
     try {
-      const list = await client.listProfiles();
+      const [list, cmds] = await Promise.all([
+        client.listProfiles(),
+        client.listCommands({ limit: 20 }),
+      ]);
       setProfiles(list);
+      setRecentCommands(cmds);
       setConnectionOk(true);
       setSelectedProfileId((prev) =>
         prev && !list.some((item) => item.id === prev) ? '' : prev
@@ -89,13 +142,15 @@ export function App() {
     let active = true;
     void (async () => {
       try {
-        const [caps, list] = await Promise.all([
+        const [caps, list, cmds] = await Promise.all([
           client.getCapabilities(),
           client.listProfiles(),
+          client.listCommands({ limit: 20 }),
         ]);
         if (!active) return;
         setCapabilities(caps);
         setProfiles(list);
+        setRecentCommands(cmds);
         setConnectionOk(true);
         setSelectedProfileId((prev) =>
           prev && !list.some((item) => item.id === prev) ? '' : prev
@@ -110,34 +165,97 @@ export function App() {
     return () => {
       active = false;
     };
-  }, [client, toast]);
+  }, [client, refreshDataEpoch, toast]);
 
+  // Fetch top sites for the currently selected Profile to power sidebar quick sub-tree
+  useEffect(() => {
+    if (!selectedProfileId) {
+      setProfileSites([]);
+      return;
+    }
+    let active = true;
+    void (async () => {
+      try {
+        const res = await client.listSites({ profileId: selectedProfileId, limit: 5 });
+        if (!active) return;
+        setProfileSites(res.items);
+      } catch {
+        if (active) setProfileSites([]);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [client, selectedProfileId, refreshDataEpoch]);
+
+  // Global Ctrl+K shortcut & close popovers on Escape
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
         event.preventDefault();
         searchInputRef.current?.focus();
         searchInputRef.current?.select();
+      } else if (event.key === 'Escape') {
+        setBellOpen(false);
+        setHelpOpen(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
-  const navigate = useCallback((nextRoute: NavRoute, opts?: NavigateOptions) => {
-    if (opts?.query !== undefined) {
-      setGlobalQuery(opts.query);
-      setSearchDraft(opts.query);
-    }
-    if (opts?.site !== undefined) {
-      setSelectedSite(opts.site);
-    }
-    if (opts?.profileId !== undefined) {
-      setSelectedProfileId(opts.profileId);
-    }
-    setRoute(nextRoute);
-    setMobileNavOpen(false);
+  const pushRoute = useCallback(
+    (nextRoute: NavRoute) => {
+      setHistoryStack((prev) => {
+        const current = prev[historyIndex];
+        if (current === nextRoute) return prev;
+        const sliced = prev.slice(0, historyIndex + 1);
+        const next = [...sliced, nextRoute];
+        setHistoryIndex(next.length - 1);
+        return next;
+      });
+    },
+    [historyIndex]
+  );
+
+  const navigate = useCallback(
+    (nextRoute: NavRoute, opts?: NavigateOptions) => {
+      if (opts?.query !== undefined) {
+        setGlobalQuery(opts.query);
+        setSearchDraft(opts.query);
+      }
+      if (opts?.site !== undefined) {
+        setSelectedSite(opts.site);
+      }
+      if (opts?.profileId !== undefined) {
+        setSelectedProfileId(opts.profileId);
+      }
+      if (opts?.batchId !== undefined) {
+        setFocusedBatchId(opts.batchId);
+      }
+      pushRoute(nextRoute);
+      if (typeof window !== 'undefined' && window.innerWidth <= 768) {
+        setSidebarOpen(false);
+      }
+    },
+    [pushRoute]
+  );
+
+  const canGoBack = historyIndex > 0;
+  const canGoForward = historyIndex < historyStack.length - 1;
+
+  const inspectTab = useCallback((target: TabInspectorTarget) => {
+    setInspectedTarget(target);
+    setInspectorOpen(true);
   }, []);
+
+  const openCaptureModal = useCallback(
+    (profileId?: string) => {
+      setCaptureInitialProfileId(profileId ?? (selectedProfileId || undefined));
+      setCaptureModalOpen(true);
+    },
+    [selectedProfileId]
+  );
 
   const handleSaveConnection = useCallback(
     (next: ConnectionConfig, verifiedCapabilities?: Capabilities) => {
@@ -145,28 +263,54 @@ export function App() {
       setConfig(next);
       setSelectedProfileId('');
       setSelectedSite('');
+      setInspectedTarget(null);
       if (verifiedCapabilities) {
         setCapabilities(verifiedCapabilities);
       }
       setConnectionOk(true);
       if (next.mode === 'live') {
-        toast.success('已连接本机 TabOOM 后端', next.baseUrl);
+        toast.success('已连接本机 TabOOM 服务', next.baseUrl);
       } else {
-        toast.info('已切换至离线演示模式', '所有变更仅在当前浏览器内存中模拟执行');
+        toast.info('已切换至 Demo 演示模式', '所有数据与状态操作仅在浏览器内存中模拟');
       }
     },
     [toast]
   );
 
-  const selectedProfile = useMemo(
-    () => profiles.find((p) => p.id === selectedProfileId) ?? null,
-    [profiles, selectedProfileId]
+  const handleGlobalSearchSubmit = (event: React.FormEvent) => {
+    event.preventDefault();
+    const cleaned = searchDraft.trim();
+    setGlobalQuery(cleaned);
+    pushRoute('pages');
+  };
+
+  const unknownCommandCount = useMemo(
+    () => recentCommands.filter((c) => c.status === 'unknown').length,
+    [recentCommands]
   );
+
+  const activeCommandCount = useMemo(
+    () =>
+      recentCommands.filter(
+        (c) => c.status === 'queued' || c.status === 'leased' || c.status === 'started'
+      ).length,
+    [recentCommands]
+  );
+
+  const displayHost = useMemo(() => {
+    try {
+      const parsed = new URL(config.baseUrl);
+      return parsed.host;
+    } catch {
+      return '127.0.0.1:43127';
+    }
+  }, [config.baseUrl]);
 
   const viewContext = useMemo<ViewContext>(
     () => ({
       client,
       mode: config.mode,
+      baseUrl: config.baseUrl,
       profiles,
       selectedProfileId,
       setSelectedProfileId,
@@ -177,66 +321,325 @@ export function App() {
       },
       selectedSite,
       setSelectedSite,
+      focusedBatchId,
+      setFocusedBatchId,
       navigate,
       refreshProfiles,
+      refreshDataEpoch,
+      bumpDataEpoch,
       toast,
       capabilities,
       openConnectionModal: () => setConnectionModalOpen(true),
+      openCaptureModal,
+      inspectedTarget,
+      inspectTab,
     }),
     [
       client,
       config.mode,
+      config.baseUrl,
       profiles,
       selectedProfileId,
       globalQuery,
       selectedSite,
+      focusedBatchId,
       navigate,
       refreshProfiles,
+      refreshDataEpoch,
+      bumpDataEpoch,
       toast,
       capabilities,
+      openCaptureModal,
+      inspectedTarget,
+      inspectTab,
     ]
   );
 
-  const handleGlobalSearchSubmit = (event: React.FormEvent) => {
-    event.preventDefault();
-    const cleaned = searchDraft.trim();
-    setGlobalQuery(cleaned);
-    setRoute('pages');
-    setMobileNavOpen(false);
-  };
-
-  const connectionDotClass =
-    config.mode === 'demo'
-      ? 'status-dot-demo'
-      : connectionOk
-        ? 'status-dot-online'
-        : 'status-dot-error';
-
   return (
-    <div className="app-shell">
-      {mobileNavOpen ? (
-        <div
-          className="sidebar-backdrop"
-          onClick={() => setMobileNavOpen(false)}
-          aria-hidden="true"
-        />
-      ) : null}
-
-      <aside className={`sidebar ${mobileNavOpen ? 'open' : ''}`} aria-label="主导航栏">
-        <div className="sidebar-brand">
-          <BrandMark size={38} />
-          <div className="sidebar-brand-text">
-            <span className="sidebar-brand-title">TabOOM</span>
-            <span className="sidebar-brand-sub">Archival Controller</span>
-          </div>
+    <div className="workbench-root">
+      {/* Top Application Toolbar (Matches all 3 reference webps) */}
+      <header className="topbar">
+        <div className="topbar-left">
+          <button
+            type="button"
+            className="topbar-nav-btn"
+            onClick={() => setSidebarOpen((v) => !v)}
+            title={sidebarOpen ? '收起侧边栏' : '展开侧边栏'}
+            aria-label={sidebarOpen ? '收起侧边栏' : '展开侧边栏'}
+          >
+            <PanelLeft size={16} />
+          </button>
+          <span className="topbar-divider" aria-hidden="true" />
+          <button
+            type="button"
+            className="topbar-nav-btn"
+            disabled={!canGoBack}
+            onClick={() => setHistoryIndex((idx) => Math.max(0, idx - 1))}
+            title="后退"
+            aria-label="返回上一视图"
+          >
+            <ChevronLeft size={16} />
+          </button>
+          <button
+            type="button"
+            className="topbar-nav-btn"
+            disabled={!canGoForward}
+            onClick={() =>
+              setHistoryIndex((idx) => Math.min(historyStack.length - 1, idx + 1))
+            }
+            title="前进"
+            aria-label="前进下一视图"
+          >
+            <ChevronRight size={16} />
+          </button>
         </div>
 
-        <div className="sidebar-scroll">
-          <nav aria-label="功能分区">
-            <div className="sidebar-section-label">
-              <span>工作台</span>
+        {/* Centered Global Search */}
+        <form className="topbar-search-form" onSubmit={handleGlobalSearchSubmit} role="search">
+          <Search size={14} className="topbar-search-icon" />
+          <input
+            ref={searchInputRef}
+            type="search"
+            className="topbar-search-input"
+            value={searchDraft}
+            onChange={(e) => setSearchDraft(e.target.value)}
+            placeholder="搜标题/URL/正文/摘要..."
+            aria-label="全局检索归档网页"
+          />
+          {searchDraft ? (
+            <button
+              type="button"
+              className="topbar-search-clear"
+              onClick={() => {
+                setSearchDraft('');
+                setGlobalQuery('');
+              }}
+              aria-label="清空检索关键词"
+            >
+              <X size={11} />
+            </button>
+          ) : null}
+          <span className="topbar-kbd">Ctrl K</span>
+        </form>
+
+        {/* Right Primary Actions */}
+        <div className="topbar-right">
+          <button
+            type="button"
+            className="btn btn-primary btn-sm"
+            onClick={() => openCaptureModal()}
+          >
+            <Download size={14} />
+            <span>立刻归档</span>
+          </button>
+
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm hide-mobile"
+            onClick={() => setConnectionModalOpen(true)}
+          >
+            <Plus size={14} />
+            <span>{config.mode === 'demo' ? '连接本机后端' : '后端连接'}</span>
+          </button>
+
+          {/* Activity Bell Popover */}
+          <div className="popover-anchor">
+            <button
+              type="button"
+              className="topbar-icon-btn"
+              onClick={() => {
+                setBellOpen((v) => !v);
+                setHelpOpen(false);
+              }}
+              title="命令回执与安全提醒"
+              aria-label="查看命令回执与安全提醒"
+            >
+              <Bell size={16} />
+              {unknownCommandCount > 0 || activeCommandCount > 0 ? (
+                <span className="topbar-icon-dot" />
+              ) : null}
+            </button>
+
+            {bellOpen ? (
+              <div className="popover-panel" role="dialog" aria-label="近期命令动态">
+                <div className="card-header" style={{ padding: '11px 14px' }}>
+                  <span style={{ fontWeight: 700, fontSize: 13 }}>命令回执与提醒</span>
+                  <button
+                    type="button"
+                    className="action-link"
+                    onClick={() => {
+                      setBellOpen(false);
+                      navigate('commands');
+                    }}
+                  >
+                    进入命令中心
+                  </button>
+                </div>
+                <div className="stack-xs" style={{ padding: 12, overflowY: 'auto' }}>
+                  {unknownCommandCount > 0 ? (
+                    <div className="callout callout-orange text-xs">
+                      <ShieldAlert size={14} style={{ flexShrink: 0, marginTop: 1 }} />
+                      <span>
+                        有 {unknownCommandCount} 条 <code className="mono">unknown</code>{' '}
+                        命令需人工核对原浏览器窗口，绝不自动重试。
+                      </span>
+                    </div>
+                  ) : null}
+                  {recentCommands.slice(0, 5).map((cmd) => {
+                    const prof = profiles.find((p) => p.id === cmd.profileId);
+                    return (
+                      <button
+                        key={cmd.id}
+                        type="button"
+                        onClick={() => {
+                          setBellOpen(false);
+                          navigate('commands');
+                        }}
+                        style={{
+                          width: '100%',
+                          textAlign: 'left',
+                          padding: '8px 10px',
+                          borderRadius: 'var(--radius-sm)',
+                          border: '1px solid var(--border-subtle)',
+                          background: 'var(--bg-surface-subtle)',
+                        }}
+                        className="row-between"
+                      >
+                        <div className="stack-xs" style={{ gap: 2, minWidth: 0 }}>
+                          <span style={{ fontSize: 12.5, fontWeight: 600 }} className="truncate">
+                            {cmd.type === 'capture' ? '归档抓取' : '原 Profile 恢复'} ·{' '}
+                            {prof?.name ?? cmd.profileId.slice(0, 8)}
+                          </span>
+                          <span className="text-xs text-muted">
+                            {formatRelativeTime(cmd.updatedAt)}
+                          </span>
+                        </div>
+                        <StatusBadge status={cmd.status} />
+                      </button>
+                    );
+                  })}
+                  {recentCommands.length === 0 ? (
+                    <div className="text-xs text-muted" style={{ padding: '14px 4px', textAlign: 'center' }}>
+                      暂无近期命令记录
+                    </div>
+                  ) : null}
+                </div>
+              </div>
+            ) : null}
+          </div>
+
+          {/* Help / Capabilities Popover */}
+          <div className="popover-anchor">
+            <button
+              type="button"
+              className="topbar-icon-btn"
+              onClick={() => {
+                setHelpOpen((v) => !v);
+                setBellOpen(false);
+              }}
+              title="本机服务能力与安全边界"
+              aria-label="查看服务能力与安全边界"
+            >
+              <HelpCircle size={16} />
+            </button>
+
+            {helpOpen ? (
+              <div className="popover-panel" role="dialog" aria-label="本机服务能力说明">
+                <div className="card-header" style={{ padding: '11px 14px' }}>
+                  <span style={{ fontWeight: 700, fontSize: 13 }}>TabOOM 本机能力与边界</span>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-icon"
+                    style={{ width: 22, height: 22 }}
+                    onClick={() => setHelpOpen(false)}
+                    aria-label="关闭"
+                  >
+                    <X size={13} />
+                  </button>
+                </div>
+                <div className="stack-sm" style={{ padding: 14, fontSize: 12.5 }}>
+                  <div className="row-between">
+                    <span className="text-muted">存储引擎</span>
+                    <span className="mono">{capabilities?.storage.engine ?? 'SQLite'} · 本机优先</span>
+                  </div>
+                  <div className="row-between">
+                    <span className="text-muted">单批归档上限</span>
+                    <span className="mono">
+                      {capabilities ? `${formatNumber(capabilities.archive.maxTabs)} 标签 / ${capabilities.archive.maxWindows} 窗口` : '2,000 标签'}
+                    </span>
+                  </div>
+                  <div className="row-between">
+                    <span className="text-muted">单请求体积上限</span>
+                    <span className="mono">
+                      {capabilities ? formatBytes(capabilities.archive.maxBodyBytes) : '32 MiB'}
+                    </span>
+                  </div>
+                  <div className="row-between">
+                    <span className="text-muted">原 Profile 恢复</span>
+                    <span className="badge badge-emerald">强制校验</span>
+                  </div>
+                  <div className="row-between">
+                    <span className="text-muted">AI 自动付费重试</span>
+                    <span className="badge badge-neutral">已禁用</span>
+                  </div>
+                  <hr className="divider" />
+                  <p className="text-xs text-muted" style={{ lineHeight: 1.6 }}>
+                    所有正文按需加载，统计仅反映归档复现频次，无云端账号与遥测。
+                  </p>
+                </div>
+              </div>
+            ) : null}
+          </div>
+
+          {/* Local Controller Pill */}
+          <button
+            type="button"
+            className="controller-chip"
+            onClick={() => setConnectionModalOpen(true)}
+            title="点击配置本机后端连接"
+          >
+            <span className="controller-chip-avatar">
+              <img src="/logo.png" alt="" />
+            </span>
+            <span className="controller-chip-text">
+              <span className="controller-chip-name">本机控制台</span>
+              <span className="controller-chip-role">
+                {config.mode === 'demo'
+                  ? 'Demo 沙盒'
+                  : connectionOk
+                    ? 'Controller · Live'
+                    : '连接异常'}
+              </span>
+            </span>
+          </button>
+        </div>
+      </header>
+
+      {/* Main 3-Column Workbench Body */}
+      <div className="workbench-body">
+        {sidebarOpen ? (
+          <div
+            className="mobile-backdrop"
+            onClick={() => setSidebarOpen(false)}
+            aria-hidden="true"
+          />
+        ) : null}
+
+        {/* Left Sidebar */}
+        <aside className={`sidebar ${sidebarOpen ? '' : 'collapsed'}`} aria-label="主导航栏">
+          <div className="sidebar-brand">
+            <div className="sidebar-brand-logo">
+              <img src="/logo.png" alt="TabOOM Logo" />
             </div>
-            <div className="nav-list">
+            <div>
+              <div className="sidebar-brand-title">TabOOM</div>
+              <div className="sidebar-brand-sub">智能标签与网页归档</div>
+            </div>
+          </div>
+
+          <div className="sidebar-scroll">
+            {/* Primary Navigation */}
+            <nav className="nav-list" aria-label="工作台视图">
               {NAV_ITEMS.map((item) => {
                 const Icon = item.icon;
                 const active = route === item.route;
@@ -246,235 +649,195 @@ export function App() {
                     type="button"
                     className={`nav-item ${active ? 'active' : ''}`}
                     aria-current={active ? 'page' : undefined}
-                    onClick={() => {
-                      setRoute(item.route);
-                      setMobileNavOpen(false);
-                    }}
+                    onClick={() => navigate(item.route)}
                   >
-                    <Icon size={16} className="nav-icon" />
+                    <Icon size={16} style={{ flexShrink: 0 }} />
                     <span>{item.label}</span>
-                    {item.route === 'profiles' && profiles.length > 0 ? (
+                    {item.route === 'commands' && unknownCommandCount > 0 ? (
+                      <span className="nav-item-badge alert" title="存在 unknown 命令">
+                        {unknownCommandCount}
+                      </span>
+                    ) : item.route === 'profiles' && profiles.length > 0 ? (
                       <span className="nav-item-badge">{profiles.length}</span>
                     ) : null}
                   </button>
                 );
               })}
-            </div>
-          </nav>
+            </nav>
 
-          <div>
-            <div className="sidebar-section-label">
-              <span>配置筛选范围</span>
-              {selectedProfileId ? (
-                <button
-                  type="button"
-                  onClick={() => setSelectedProfileId('')}
-                  style={{
-                    border: 'none',
-                    background: 'transparent',
-                    color: '#E78D6F',
-                    fontSize: 11,
-                    padding: 0,
-                  }}
-                >
-                  清除
-                </button>
-              ) : null}
-            </div>
-            <div className="nav-list">
-              <button
-                type="button"
-                className={`profile-rail-item ${selectedProfileId === '' ? 'active' : ''}`}
-                onClick={() => {
-                  setSelectedProfileId('');
-                  setMobileNavOpen(false);
-                }}
-              >
-                <span className="status-dot status-dot-online" style={{ opacity: 0.7 }} />
-                <div className="profile-rail-meta">
-                  <span className="profile-rail-name">全部浏览器配置</span>
-                  <span className="profile-rail-sub">{profiles.length} 个已登记来源</span>
-                </div>
-              </button>
-
-              {profiles.map((profile) => {
-                const presence = getProfilePresence(profile.lastSeenAt);
-                const active = selectedProfileId === profile.id;
-                return (
+            {/* Multi-Profile Filter & Quick Tree */}
+            <div>
+              <div className="sidebar-section-header">
+                <span>多 Profile 筛选</span>
+                {selectedProfileId ? (
                   <button
-                    key={profile.id}
                     type="button"
-                    className={`profile-rail-item ${active ? 'active' : ''}`}
+                    className="sidebar-section-action"
                     onClick={() => {
-                      setSelectedProfileId(profile.id);
-                      setMobileNavOpen(false);
+                      setSelectedProfileId('');
+                      setSelectedSite('');
                     }}
-                    title={`${profile.browser} · ${profile.name} (${presence.label})`}
+                    title="显示全部 Profile"
                   >
-                    <span className={`status-dot ${presence.dotClass}`} />
-                    <div className="profile-rail-meta">
-                      <span className="profile-rail-name">{profile.name}</span>
-                      <span className="profile-rail-sub">
-                        <span>{profile.browser}</span>
-                        <span>·</span>
-                        <span>{presence.label}</span>
-                      </span>
-                    </div>
+                    <span>全部</span>
+                    <X size={12} />
                   </button>
-                );
-              })}
+                ) : (
+                  <button
+                    type="button"
+                    className="sidebar-section-action"
+                    onClick={() => navigate('profiles')}
+                    title="管理浏览器配置"
+                  >
+                    <SlidersHorizontal size={13} />
+                  </button>
+                )}
+              </div>
+
+              <div className="sidebar-profile-group">
+                {profiles.length === 0 ? (
+                  <div className="text-xs text-muted" style={{ padding: '6px 10px' }}>
+                    尚未登记浏览器配置
+                  </div>
+                ) : (
+                  profiles.map((profile) => {
+                    const presence = getProfilePresence(profile.lastSeenAt);
+                    const active = selectedProfileId === profile.id;
+
+                    return (
+                      <div key={profile.id}>
+                        <button
+                          type="button"
+                          className={`sidebar-profile-item ${active ? 'active' : ''}`}
+                          onClick={() => {
+                            if (active) {
+                              setSelectedProfileId('');
+                              setSelectedSite('');
+                            } else {
+                              setSelectedProfileId(profile.id);
+                              setSelectedSite('');
+                            }
+                          }}
+                          title={`${profile.browser} · ${profile.name} (${presence.label})`}
+                        >
+                          <BrowserIcon browser={profile.browser} size={20} />
+                          <div className="sidebar-profile-meta">
+                            <span className="sidebar-profile-name">
+                              {profile.browser} - {profile.name}
+                            </span>
+                            <span className={`sidebar-profile-status ${presence.state}`}>
+                              <span
+                                className={`status-dot ${presence.dotClass}`}
+                                style={{ width: 6, height: 6 }}
+                              />
+                              <span>{presence.label}</span>
+                            </span>
+                          </div>
+                        </button>
+
+                        {/* Dynamic Top Sites Sub-tree under Active Profile */}
+                        {active && profileSites.length > 0 ? (
+                          <div className="sidebar-profile-subtree" aria-label="该配置下的高频站点">
+                            {profileSites.map((s) => (
+                              <button
+                                key={s.site}
+                                type="button"
+                                className={`sidebar-subtree-item ${
+                                  selectedSite === s.site ? 'active' : ''
+                                }`}
+                                onClick={() =>
+                                  navigate('pages', {
+                                    profileId: profile.id,
+                                    site: selectedSite === s.site ? '' : s.site,
+                                  })
+                                }
+                              >
+                                <SiteGlyph site={s.site} size="sm" />
+                                <span className="truncate">{s.site}</span>
+                                <span className="sidebar-subtree-count">{s.pages}</span>
+                              </button>
+                            ))}
+                          </div>
+                        ) : null}
+                      </div>
+                    );
+                  })
+                )}
+              </div>
             </div>
           </div>
-        </div>
 
-        <div className="sidebar-footer">
-          <button
-            type="button"
-            className="connection-pill"
-            onClick={() => setConnectionModalOpen(true)}
-          >
-            <span className={`status-dot ${connectionDotClass}`} />
-            <div className="connection-pill-info">
-              <span className="connection-pill-title">
-                {config.mode === 'demo'
-                  ? '演示模式 · 离线沙盒'
-                  : connectionOk
-                    ? '本机后端 · 已连接'
-                    : '本机后端 · 连接异常'}
-              </span>
-              <span className="connection-pill-sub">
-                {config.mode === 'demo' ? '点击连接 127.0.0.1:43127' : config.baseUrl}
-              </span>
-            </div>
-            <Settings2 size={15} style={{ opacity: 0.75, flexShrink: 0 }} />
-          </button>
-
-          <div className="sidebar-footnote">
-            <span className="mono">
-              {capabilities ? `${capabilities.storage.engine} · API ${capabilities.apiVersion}` : 'Local Controller'}
-            </span>
+          {/* Bottom Local Connection Pill (Exact visual match to all 3 webps!) */}
+          <div className="sidebar-footer">
             <button
               type="button"
+              className={`connection-card ${config.mode === 'live' && !connectionOk ? 'error' : ''}`}
               onClick={() => setConnectionModalOpen(true)}
-              style={{
-                border: 'none',
-                background: 'transparent',
-                color: 'var(--ink-secondary)',
-                padding: 0,
-                fontSize: 11,
-              }}
             >
-              接口能力与说明
-            </button>
-          </div>
-        </div>
-      </aside>
-
-      <div className="main-column">
-        <header className="topbar">
-          <button
-            type="button"
-            className="mobile-menu-btn"
-            onClick={() => setMobileNavOpen(true)}
-            aria-label="打开导航菜单"
-          >
-            <Menu size={18} />
-          </button>
-
-          <form className="search-box" onSubmit={handleGlobalSearchSubmit} role="search">
-            <Search size={15} className="search-box-icon" />
-            <input
-              ref={searchInputRef}
-              type="search"
-              className="search-box-input"
-              value={searchDraft}
-              onChange={(e) => setSearchDraft(e.target.value)}
-              placeholder="检索标题、URL、AI 摘要或已存正文，回车跳转网页库…"
-              aria-label="全局检索归档网页"
-            />
-            {searchDraft ? (
-              <button
-                type="button"
-                className="btn btn-ghost btn-icon"
-                style={{
-                  position: 'absolute',
-                  right: 54,
-                  width: 24,
-                  height: 24,
-                }}
-                onClick={() => {
-                  setSearchDraft('');
-                  setGlobalQuery('');
-                }}
-                aria-label="清空搜索词"
-              >
-                <X size={13} />
-              </button>
-            ) : null}
-            <span className="search-kbd">Ctrl K</span>
-          </form>
-
-          <div className="topbar-actions">
-            {selectedProfile ? (
-              <span className="scope-indicator" title="当前视图已按此浏览器配置过滤">
-                <span>
-                  {selectedProfile.browser} · {selectedProfile.name}
+              <span className="connection-card-icon">
+                <Radio size={18} />
+              </span>
+              <span className="connection-card-body">
+                <span className="connection-card-host">本机连接: {displayHost}</span>
+                <span className="connection-card-mode">
+                  {config.mode === 'demo'
+                    ? 'Demo 模式'
+                    : connectionOk
+                      ? 'Live 已连接'
+                      : '连接异常 · 点击检查'}
                 </span>
-                <button
-                  type="button"
-                  onClick={() => setSelectedProfileId('')}
-                  aria-label="取消配置过滤"
-                >
-                  <X size={13} />
-                </button>
               </span>
-            ) : null}
-
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              onClick={() => setConnectionModalOpen(true)}
-            >
-              <Plug size={14} />
-              <span>{config.mode === 'demo' ? '连接本机后端' : '连接设置'}</span>
             </button>
           </div>
-        </header>
+        </aside>
 
-        {config.mode === 'demo' ? (
-          <div className="demo-banner" role="region" aria-label="演示模式提示">
-            <div className="demo-banner-left">
-              <span className="demo-tag">Demo Mode</span>
-              <span>
-                当前正在浏览内置演示归档数据（支持完整状态交互与模拟变更，不触发真实浏览器操作）。
-              </span>
-            </div>
-            <button
-              type="button"
-              className="btn btn-primary btn-xs"
-              onClick={() => setConnectionModalOpen(true)}
-            >
-              <Plug size={12} />
-              <span>连接本机后端</span>
-            </button>
+        {/* Main Scrollable View Canvas */}
+        <main
+          className="main-viewport"
+          onClick={() => {
+            if (bellOpen) setBellOpen(false);
+            if (helpOpen) setHelpOpen(false);
+          }}
+        >
+          <div className="main-inner">
+            {route === 'overview' && <OverviewView ctx={viewContext} />}
+            {route === 'pages' && <PagesView ctx={viewContext} />}
+            {route === 'batches' && <BatchesView ctx={viewContext} />}
+            {route === 'profiles' && <ProfilesView ctx={viewContext} />}
+            {route === 'commands' && <CommandsView ctx={viewContext} />}
+            {route === 'summaries' && <SummariesView ctx={viewContext} />}
           </div>
-        ) : null}
-
-        <main className="main-content">
-          {route === 'overview' && <OverviewView ctx={viewContext} />}
-          {route === 'pages' && <PagesView ctx={viewContext} />}
-          {route === 'batches' && <BatchesView ctx={viewContext} />}
-          {route === 'profiles' && <ProfilesView ctx={viewContext} />}
-          {route === 'commands' && <CommandsView ctx={viewContext} />}
-          {route === 'summaries' && <SummariesView ctx={viewContext} />}
         </main>
+
+        {/* Right Docked Inspector Panel & Vertical "网页详情" Edge Rail */}
+        <RightInspectorDock
+          open={inspectorOpen}
+          onToggleOpen={() => setInspectorOpen((v) => !v)}
+          target={inspectedTarget}
+          onClearTarget={() => setInspectedTarget(null)}
+          ctx={viewContext}
+        />
       </div>
 
+      {/* Modals & Toasts */}
       <ConnectionModal
         open={connectionModalOpen}
         onClose={() => setConnectionModalOpen(false)}
         config={config}
         onSave={handleSaveConnection}
+      />
+
+      <QuickCaptureModal
+        open={captureModalOpen}
+        onClose={() => setCaptureModalOpen(false)}
+        profiles={profiles}
+        initialProfileId={captureInitialProfileId}
+        client={client}
+        toast={toast}
+        onDispatched={() => {
+          bumpDataEpoch();
+          void refreshProfiles();
+        }}
       />
 
       <ToastViewport toasts={toasts} onDismiss={toast.dismiss} />

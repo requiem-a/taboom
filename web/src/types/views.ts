@@ -1,52 +1,63 @@
-import type { Capabilities, Profile, TabOomClient } from './api';
+import type { BrowserType, Capabilities, ContentStatus, Profile, TabOomClient } from './api';
 
-export type NavRoute =
-  | 'overview'
-  | 'pages'
-  | 'batches'
-  | 'profiles'
-  | 'commands'
-  | 'summaries';
+export type NavRoute = 'overview' | 'pages' | 'batches' | 'profiles' | 'commands' | 'summaries';
 
-export type ToastTone = 'info' | 'success' | 'warning' | 'error';
+export interface NavigateOptions {
+  query?: string;
+  site?: string;
+  profileId?: string;
+  batchId?: string;
+}
 
-export interface ToastMessage {
-  id: string;
-  tone: ToastTone;
+export interface TabInspectorTarget {
+  batchId: string;
+  windowId: number;
+  tabId: number;
+  profileId: string;
+  profileName: string;
+  browser: BrowserType;
+  url: string;
   title: string;
-  detail?: string;
+  createdAt: number;
+  index?: number;
+  pinned: boolean;
+  active: boolean;
+  hasText: boolean;
+  truncated?: boolean;
+  contentStatus?: ContentStatus;
+  summary?: string;
 }
 
 export interface ToastApi {
-  show: (tone: ToastTone, title: string, detail?: string) => void;
-  success: (title: string, detail?: string) => void;
-  error: (title: string, detail?: string) => void;
-  info: (title: string, detail?: string) => void;
-  warning: (title: string, detail?: string) => void;
-  dismiss: (id: string) => void;
-}
-
-export interface NavigateOptions {
-  site?: string;
-  query?: string;
-  profileId?: string;
+  success: (title: string, description?: string) => void;
+  error: (title: string, description?: string) => void;
+  warning: (title: string, description?: string) => void;
+  info: (title: string, description?: string) => void;
 }
 
 export interface ViewContext {
   client: TabOomClient;
   mode: 'live' | 'demo';
+  baseUrl: string;
   profiles: Profile[];
   selectedProfileId: string;
-  setSelectedProfileId: (profileId: string) => void;
+  setSelectedProfileId: (id: string) => void;
   globalQuery: string;
   setGlobalQuery: (query: string) => void;
   selectedSite: string;
   setSelectedSite: (site: string) => void;
+  focusedBatchId: string;
+  setFocusedBatchId: (id: string) => void;
   navigate: (route: NavRoute, opts?: NavigateOptions) => void;
   refreshProfiles: () => Promise<void>;
+  refreshDataEpoch: number;
+  bumpDataEpoch: () => void;
   toast: ToastApi;
   capabilities: Capabilities | null;
   openConnectionModal: () => void;
+  openCaptureModal: (profileId?: string) => void;
+  inspectedTarget: TabInspectorTarget | null;
+  inspectTab: (target: TabInspectorTarget) => void;
 }
 
 export interface ViewProps {

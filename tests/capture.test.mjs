@@ -50,6 +50,16 @@ test('listWindows includes only normal, non-private web pages in tab order', asy
   assert.ok(['Chrome', 'Edge'].includes(browserName()));
 });
 
+test('the console is never captured or closed in a managed profile', async () => {
+  const tabs = [makeTab(1, {url:'http://localhost:5173/?q=x#pages'}),
+    makeTab(2, {url:'http://127.0.0.1:5173/'}), makeTab(3)];
+  const state = install(tabs);
+  assert.deepEqual((await listWindows())[0].tabs.map(tab => tab.id), [3]);
+  await capture([{ id: 1, tabs }], {close:true, readText:true, commit:async()=>{}});
+  assert.deepEqual(state.removed, [3]);
+  assert.ok(state.inspected.every(id => id === 3));
+});
+
 test('all selected pages are committed before any close, duplicates remain as occurrences', async () => {
   const state = install([makeTab(1), makeTab(2, { url: 'https://example.com/1' })]);
   const windows = await listWindows();

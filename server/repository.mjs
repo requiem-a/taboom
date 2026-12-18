@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
-import { buildLibrary, pageKey, siteKey } from '../extension/library.js';
+import { pageKey, siteKey } from '../extension/library.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const normalize = value => String(value ?? '').normalize('NFKC').toLowerCase();
@@ -36,6 +36,7 @@ export class Repository {
     if (dbPath !== ':memory:') mkdirSync(path.dirname(path.resolve(dbPath)), { recursive: true });
     this.#db = new DatabaseSync(dbPath);
     this.#db.exec(`PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=5000;
+      PRAGMA cache_size=-8192; PRAGMA temp_store=FILE;
       CREATE TABLE IF NOT EXISTS profiles (
         id TEXT PRIMARY KEY, name TEXT NOT NULL, browser TEXT NOT NULL, directory TEXT NOT NULL,
         createdAt INTEGER NOT NULL, lastSeenAt INTEGER NOT NULL, authHash TEXT
@@ -64,6 +65,8 @@ export class Repository {
         batchId TEXT NOT NULL, winId INTEGER NOT NULL, tabId INTEGER NOT NULL, text TEXT NOT NULL, search TEXT NOT NULL,
         PRIMARY KEY(batchId,winId,tabId), FOREIGN KEY(batchId,winId,tabId) REFERENCES occurrences(batchId,winId,id) ON DELETE CASCADE
       );`);
+    this.#db.exec('DROP INDEX IF EXISTS occurrence_resource; CREATE INDEX IF NOT EXISTS occurrence_resource_batch ON occurrences(resourceKey,batchId,winId,position); CREATE INDEX IF NOT EXISTS occurrence_batch_position ON occurrences(batchId,winId,position)');
+    this.#db.exec('CREATE TEMP TABLE IF NOT EXISTS taboom_query_resources(key TEXT PRIMARY KEY) WITHOUT ROWID');
   }
   get db() { return this.#db; }
   close() { this.#db.close(); }
@@ -151,19 +154,38 @@ export class Repository {
     });
   }
   putBatch(input) { return this.insertBatch(input); }
+  #getBatches(ids,{includeText=false}={}) {
+    if(!ids.length)return [];
+    const query=this.#db.prepare(`SELECT b.id AS batchId,b.profileId,b.createdAt,b.profileName,b.browser,
+      w.id AS winId,w.position AS windowPosition,w.focused,
+      o.id AS tabId,o.url,o.title,o.tabIndex,o.pinned,o.active,o.contentStatus,o.truncated,o.hasText,o.summary
+      ${includeText?',body.text AS text':''}
+      FROM batches b JOIN windows w ON w.batchId=b.id
+      JOIN occurrences o ON o.batchId=w.batchId AND o.winId=w.id
+      ${includeText?'LEFT JOIN bodies body ON body.batchId=o.batchId AND body.winId=o.winId AND body.tabId=o.id':''}
+      WHERE b.id IN (${ids.map(()=>'?').join(',')})
+      ORDER BY b.createdAt DESC,b.id DESC,w.position,o.position`);
+    const batches=new Map(),windows=new Map();
+    for(const row of query.all(...ids)){
+      let batch=batches.get(row.batchId);
+      if(!batch){
+        batch={id:row.batchId,profileId:row.profileId,createdAt:row.createdAt,
+          profileName:row.profileName,browser:row.browser,windows:[]};
+        batches.set(row.batchId,batch);
+      }
+      const key=row.batchId+':'+row.winId;
+      let win=windows.get(key);
+      if(!win){
+        win={id:row.winId,focused:Boolean(row.focused),tabs:[]};
+        windows.set(key,win);batch.windows.push(win);
+      }
+      win.tabs.push(publicTab({id:row.tabId,...row,text:row.text},includeText));
+    }
+    return ids.map(id=>batches.get(id)).filter(Boolean);
+  }
   getBatch(id, { includeText = false } = {}) {
     id = uuid(id);
-    const row = this.#db.prepare('SELECT * FROM batches WHERE id=?').get(id);
-    if (!row) return null;
-    const batch = { ...row, windows: [] };
-    const sql = `SELECT o.*${includeText ? ',b.text' : ''} FROM occurrences o ${includeText
-      ? 'LEFT JOIN bodies b ON b.batchId=o.batchId AND b.winId=o.winId AND b.tabId=o.id' : ''}
-      WHERE o.batchId=? AND o.winId=? ORDER BY o.position`;
-    const tabs = this.#db.prepare(sql);
-    for (const win of this.#db.prepare('SELECT * FROM windows WHERE batchId=? ORDER BY position').all(id)) {
-      batch.windows.push({ id: win.id, focused: Boolean(win.focused), tabs: tabs.all(id,win.id).map(tab => publicTab(tab,includeText)) });
-    }
-    return batch;
+    return this.#getBatches([id],{includeText})[0]??null;
   }
   listBatches({ profileId = '', limit = 50, cursor = '' } = {}) {
     if (profileId) profileId = uuid(profileId);
@@ -179,7 +201,7 @@ export class Repository {
     const rows = this.#db.prepare(`SELECT id,createdAt FROM batches ${clauses.length ? `WHERE ${clauses.join(' AND ')}` : ''}
       ORDER BY createdAt DESC,id DESC LIMIT ?`).all(...values,limit+1);
     const more = rows.length > limit, selected = rows.slice(0,limit), last = selected.at(-1);
-    return { items: selected.map(row => this.getBatch(row.id)), nextCursor: more ? Buffer.from(JSON.stringify([last.createdAt,last.id])).toString('base64url') : null };
+    return { items: this.#getBatches(selected.map(row=>row.id)), nextCursor: more ? Buffer.from(JSON.stringify([last.createdAt,last.id])).toString('base64url') : null };
   }
   deleteBatch(id) {
     id = uuid(id);
@@ -205,23 +227,121 @@ export class Repository {
     const search = normalize(`${tab.title}\n${tab.url}\n${siteKey(tab.url)}\n${summary}`);
     return this.#db.prepare('UPDATE occurrences SET summary=?,search=? WHERE batchId=? AND winId=? AND id=?').run(summary,search,batchId,winId,tabId).changes > 0;
   }
-  library({ profileId = '', query = '', site = '' } = {}) {
+  #librarySelection({ profileId = '', query = '', site = '' } = {}) {
     if (profileId) profileId = uuid(profileId);
     if (typeof query !== 'string' || query.length > 1000 || typeof site !== 'string' || site.length > 255) fail('Invalid library filter');
-    let keys;
-    for (const term of normalize(query).trim().split(/\s+/).filter(Boolean)) {
-      const matches = new Set(this.#db.prepare(`SELECT DISTINCT o.resourceKey FROM occurrences o JOIN batches a ON a.id=o.batchId
-        LEFT JOIN bodies b ON b.batchId=o.batchId AND b.winId=o.winId AND b.tabId=o.id
-        WHERE (?='' OR a.profileId=?) AND (?='' OR o.resourceKey IN (SELECT key FROM resources WHERE site=?))
-        AND (instr(o.search,?)>0 OR instr(b.search,?)>0)`)
-        .all(profileId,profileId,site,site,term,term).map(row => row.resourceKey));
-      keys = keys ? new Set([...keys].filter(key => matches.has(key))) : matches;
-      if (!keys.size) return buildLibrary([]);
+    const terms = normalize(query).trim().split(/\s+/).filter(Boolean);
+    if (terms.length > 32) fail('Search queries may contain at most 32 terms');
+    const where = [
+      'EXISTS (SELECT 1 FROM occurrences o JOIN batches b ON b.id=o.batchId LEFT JOIN bodies body ON body.batchId=o.batchId AND body.winId=o.winId AND body.tabId=o.id WHERE o.resourceKey=r.key AND (?=\'\' OR b.profileId=?) AND (instr(o.search,?)>0 OR instr(body.search,?)>0))'
+    ];
+    const parameters = [];
+    for (const term of terms) {
+      where.push('EXISTS (SELECT 1 FROM occurrences o JOIN batches b ON b.id=o.batchId LEFT JOIN bodies body ON body.batchId=o.batchId AND body.winId=o.winId AND body.tabId=o.id WHERE o.resourceKey=r.key AND (?=\'\' OR b.profileId=?) AND (instr(o.search,?)>0 OR instr(body.search,?)>0))');
+      parameters.push(profileId,profileId,term,term);
     }
-    const rows = this.#db.prepare(`SELECT id FROM batches ${profileId ? 'WHERE profileId=?' : ''} ORDER BY createdAt DESC,id DESC`).all(...(profileId ? [profileId] : []));
-    const batches = rows.map(row => this.getBatch(row.id));
-    if (keys) for (const batch of batches) for (const win of batch.windows) win.tabs = win.tabs.filter(tab => keys.has(pageKey(tab.url)));
-    return buildLibrary(batches,{site});
+    return {
+      profileId,site,terms,where: terms.length ? where.slice(1).join(' AND ') : '1=1',
+      parameters,filterParameters: profileId ? [profileId] : [],
+      scoped: profileId ? 'b.profileId=?' : '1=1'
+    };
   }
-  stats(options = {}) { const { counts, sites } = this.library(options); return { counts, sites }; }
+  #populateLibraryMatches(selection) {
+    this.#db.exec('DELETE FROM temp.taboom_query_resources');
+    this.#db.prepare(`INSERT INTO temp.taboom_query_resources(key)
+      SELECT r.key FROM resources r WHERE ${selection.site ? 'r.site=? AND ' : ''}${selection.where}`)
+      .run(...(selection.site ? [selection.site] : []),...selection.parameters);
+  }
+  #libraryTotals(selection,{includeSites=true}={}) {
+    const counts=this.#db.prepare(`SELECT COUNT(*) AS tabs,COUNT(DISTINCT o.resourceKey) AS pages,
+      COUNT(DISTINCT r.site) AS sites,COUNT(DISTINCT o.batchId) AS batches,
+      COUNT(DISTINCT o.batchId||':'||o.winId) AS windows,COUNT(DISTINCT b.profileId) AS profiles
+      FROM occurrences o JOIN batches b ON b.id=o.batchId JOIN windows w ON w.batchId=o.batchId AND w.id=o.winId
+      JOIN resources r ON r.key=o.resourceKey JOIN temp.taboom_query_resources m ON m.key=o.resourceKey
+      WHERE ${selection.scoped}`).get(...selection.filterParameters);
+    const publicCounts={tabs:counts.tabs,pages:counts.pages,sites:counts.sites,batches:counts.batches,
+      windows:counts.windows,profiles:counts.profiles};
+    const sites=includeSites?this.#db.prepare(`SELECT r.site,MAX(b.createdAt) AS latest,COUNT(*) AS tabs,
+      COUNT(DISTINCT o.resourceKey) AS pages,COUNT(DISTINCT o.batchId) AS batches,
+      COUNT(DISTINCT o.batchId||':'||o.winId) AS windows,
+      COUNT(DISTINCT strftime('%Y-%m-%d',b.createdAt / 1000.0,'unixepoch')) AS days,
+      COUNT(DISTINCT b.profileId) AS profiles
+      FROM occurrences o JOIN batches b ON b.id=o.batchId JOIN resources r ON r.key=o.resourceKey
+      JOIN temp.taboom_query_resources m ON m.key=o.resourceKey
+      WHERE ${selection.scoped} GROUP BY r.site`)
+      .all(...selection.filterParameters).map(row=>({
+        site:row.site,latest:row.latest,tabs:row.tabs,pages:row.pages,batches:row.batches,
+        windows:row.windows,days:row.days,profiles:row.profiles
+      })):undefined;
+    if(sites)sites.sort((a,b)=>b.batches-a.batches||b.windows-a.windows||b.days-a.days||b.latest-a.latest||a.site.localeCompare(b.site));
+    return {counts:publicCounts,sites};
+  }
+  library({limit=200,cursor=null,includeSites=true,...options} = {}) {
+    const selection = this.#librarySelection(options);
+    if(!integer(limit)||limit<1||limit>200)fail('limit must be between 1 and 200');
+    if(cursor!==null&&(!cursor||!integer(cursor.latest)||typeof cursor.key!=='string'||cursor.key.length>16384))fail('Invalid page cursor');
+    this.#populateLibraryMatches(selection);
+    try {
+      const {counts,sites:siteRows}=this.#libraryTotals(selection,{includeSites});
+    if(!counts.pages)return { pages: [], ...(siteRows?{sites:siteRows}:{}), counts, totalPages: 0, nextCursor: null };
+    const cursorSql=cursor
+      ? 'AND (latest<? OR (latest=? AND key COLLATE BINARY>?))'
+      : '';
+    const cursorParameters=cursor?[cursor.latest,cursor.latest,cursor.key]:[];
+    const summaries=this.#db.prepare(`WITH ranked AS (
+      SELECT o.resourceKey AS key,r.site,o.url,o.title,b.createdAt AS latest,
+        ROW_NUMBER() OVER(PARTITION BY o.resourceKey ORDER BY b.createdAt DESC,b.id DESC,w.position,o.position) AS rownum
+      FROM occurrences o JOIN batches b ON b.id=o.batchId JOIN windows w ON w.batchId=o.batchId AND w.id=o.winId
+      JOIN resources r ON r.key=o.resourceKey
+      JOIN temp.taboom_query_resources m ON m.key=o.resourceKey
+      WHERE ${selection.scoped}
+    ),page_rows AS (SELECT key,site,url,title,latest FROM ranked WHERE rownum=1)
+      SELECT key,site,url,title,latest FROM page_rows WHERE 1=1 ${cursorSql}
+      ORDER BY latest DESC,key COLLATE BINARY LIMIT ?`)
+      .all(...selection.filterParameters,...cursorParameters,limit+1)
+      .map(row=>({...row,occurrences:[]}));
+    const hasMore=summaries.length>limit;
+    const selected=summaries.slice(0,limit);
+    const nextCursor=hasMore&&selected.length?{latest:selected.at(-1).latest,key:selected.at(-1).key}:null;
+    const summaryByKey=new Map(selected.map(page=>[page.key,page]));
+    const windows=new Map(),batches=new Map();
+    const occurrences=this.#db.prepare(`SELECT o.*,b.createdAt,b.profileId,b.profileName,b.browser,w.position AS windowPosition,w.focused
+      FROM occurrences o JOIN batches b ON b.id=o.batchId JOIN windows w ON w.batchId=o.batchId AND w.id=o.winId
+      WHERE ${selection.scoped} AND o.resourceKey IN (${selected.map(()=>'?').join(',')})
+      ORDER BY b.createdAt DESC,b.id DESC,w.position,o.position`)
+      .all(...selection.filterParameters,...selected.map(page=>page.key));
+    for(const occurrence of occurrences){
+      const page=summaryByKey.get(occurrence.resourceKey);
+      if(!page)continue;
+      let batch=batches.get(occurrence.batchId);
+      if(!batch){
+        batch={id:occurrence.batchId,profileId:occurrence.profileId,profileName:occurrence.profileName,
+          browser:occurrence.browser,createdAt:occurrence.createdAt,windows:[]};
+        batches.set(occurrence.batchId,batch);
+      }
+      const windowKey=occurrence.batchId+':'+occurrence.winId;
+      let win=windows.get(windowKey);
+      if(!win){
+        win={id:occurrence.winId,focused:Boolean(occurrence.focused),tabs:[]};
+        windows.set(windowKey,win);batch.windows.push(win);
+      }
+      const tab=publicTab(occurrence,false);
+      win.tabs.push(tab);
+      page.occurrences.push({batch,win,tab});
+      if(batch.windows[0]!==win) { /* A batch reference keeps other windows reachable in occurrence records. */ }
+    }
+    for(const page of selected){
+      page.windows=new Set(page.occurrences.map(({batch,win})=>batch.id+':'+win.id)).size;
+      page.batches=new Set(page.occurrences.map(({batch})=>batch.id)).size;
+      page.days=new Set(page.occurrences.map(({batch})=>new Date(batch.createdAt).toISOString().slice(0,10))).size;
+    }
+      return {pages:selected,...(siteRows?{sites:siteRows}:{}),counts,totalPages:counts.pages,nextCursor};
+    } finally { this.#db.exec('DELETE FROM temp.taboom_query_resources'); }
+  }
+  stats(options = {}) {
+    const selection=this.#librarySelection(options);
+    this.#populateLibraryMatches(selection);
+    try { return this.#libraryTotals(selection); }
+    finally { this.#db.exec('DELETE FROM temp.taboom_query_resources'); }
+  }
 }

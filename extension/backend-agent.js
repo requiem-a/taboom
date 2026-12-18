@@ -76,6 +76,32 @@ export async function configureAgent({ baseUrl = 'http://127.0.0.1:43127', profi
   });
 }
 
+/** Validate an existing Profile credential against the same stable local identity before enabling polling. */
+export async function connectAgent({ baseUrl = 'http://127.0.0.1:43127', profileId, token, name, directory = '' } = {}) {
+  return exclusive(async () => {
+    const browser = browserName();
+    const me = await currentProfile({ profileId });
+    if (typeof name !== 'string' || !name.trim() || name.trim().length > 100
+      || typeof directory !== 'string' || (directory && !/^(Default|Profile [1-9]\d*)$/.test(directory))) {
+      throw new Error('Profile 名称或启动目录无效');
+    }
+    const client = new BackendClient({ baseUrl, profileId, token });
+    const registered = await client.heartbeat();
+    if (registered?.id !== me.id || registered.browser !== browser) {
+      throw new Error('Profile 令牌与当前浏览器配置不匹配');
+    }
+    await client.request(`/profiles/${me.id}`, {
+      method: 'PATCH',
+      body: { name: name.trim(), directory }
+    });
+    await chrome.storage.local.set({
+      [CONFIG]: { baseUrl: client.baseUrl, profileId: client.profileId, token, configuredAt: Date.now() }
+    });
+    clientCache = undefined;
+    return { enabled: true, baseUrl: client.baseUrl, profileId: client.profileId, name: name.trim(), directory };
+  });
+}
+
 /** Caller grants the selected loopback host permission first. The controller token is used once, never persisted. */
 export async function enrollAgent({ baseUrl = 'http://127.0.0.1:43127', controllerToken, name, directory = '', replaceToken = false } = {}) {
   try {
@@ -99,6 +125,12 @@ export async function enrollAgent({ baseUrl = 'http://127.0.0.1:43127', controll
     if (registered.profile?.id !== me.id || registered.profile.browser !== browser) throw new Error('Enrollment Profile mismatch');
     let token = registered.token;
     if (!token) {
+      const current = (await chrome.storage.local.get(CONFIG))[CONFIG];
+      if (current?.profileId === me.id && typeof current.token === 'string') {
+        try {
+          return await connectAgent({ baseUrl: validated.baseUrl, profileId: me.id, token: current.token, name: name.trim(), directory });
+        } catch { /* A stale token needs an explicit replacement below. */ }
+      }
       if (!replaceToken) {
         const error = new Error('这个 Profile 已登记，服务端不会再次显示令牌。如需替换旧令牌，请明确设置 replaceToken 为 true。');
         error.code = 'PROFILE_TOKEN_REPLACEMENT_REQUIRED';
@@ -108,7 +140,7 @@ export async function enrollAgent({ baseUrl = 'http://127.0.0.1:43127', controll
       if (rotated.profileId !== me.id) throw new Error('Token Profile mismatch');
       token = rotated.token;
     }
-    return await configureAgent({ baseUrl: validated.baseUrl, profileId: me.id, token });
+    return await connectAgent({ baseUrl: validated.baseUrl, profileId: me.id, token, name: name.trim(), directory });
   } catch (error) {
     if (error?.code === 'PROFILE_TOKEN_REPLACEMENT_REQUIRED') throw error;
     throw new Error('登记未完成，请检查本机服务、控制令牌、Profile 信息和网站权限。');

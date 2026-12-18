@@ -1,110 +1,116 @@
 # TabOOM
 
-面向 Chrome、Edge 多 Profile 的本地优先标签归档与检索系统。产品名为 TabOOM，取自 Tab 与 OOM（Out of Memory）。仓库包含四个部分：
+把堆了一整天的标签收起来，需要时再回到打开它们的 Chrome 或 Edge 个人资料（Profile）。同一篇文章开了三次，搜索结果里只占一行。展开后，仍然能看到它来自哪个窗口、哪个 Profile。
 
-- `server/`：基于 Node.js 内置 HTTP 服务和 SQLite 的本机后端 API。
-- `extension/`：运行在各个浏览器 Profile 内的采集与恢复代理扩展。
-- `web/`：面向控制端的独立 Web 控制台前端，覆盖全部 33 个 OpenAPI 契约能力，并内置交互式 Demo 模式。
-- `site/`：产品展示与架构着陆页，内置交互式 Tab-OOM 内存模拟器与 OpenAPI 接口目录。
+[网页控制台](http://localhost:5173/) 统一管理标签、归档和恢复。本机服务保存 SQLite 数据，每个需要管理的 Chrome 或 Edge 个人资料（Profile）各加载一次 [扩展](extension/)，负责执行命令。首次试用建议使用单独的浏览器个人资料，按 [真实环境测试手册](docs/LIVE-TEST.md) 验证。
 
-后端采用 Node.js 内置 HTTP 服务和 SQLite，浏览器扩展只负责各 Profile 内的采集与恢复。选择这一结构，是为了集中保存记录，同时让浏览器操作保持原来的账号环境。已有调试页面暂时保留。
+## 安装扩展
 
-## 运行
+1. 从仓库顶部选择 **Code → Download ZIP**，解压到一个长期保留的位置。也可以运行 `git clone https://github.com/requiem-a/taboom.git`。
+2. 切换到想整理的浏览器个人资料，在地址栏输入下表中的地址，开启开发者模式。
+3. 点击加载按钮，选择解压后的 **`extension` 文件夹**。打开这个文件夹就能看到 [manifest.json](extension/manifest.json)。
+4. 在扩展管理页确认出现 **TabOOM · 标签归档**。如果已安装旧版，点一次重新加载并关闭原来的扩展工作台标签。启动下方服务后，单击扩展图标即可打开或切回网页控制台。
 
-需要 Node.js 22.22 或更新版本，无需安装 npm 依赖。
+| 浏览器 | 地址栏输入 | 加载按钮 |
+| --- | --- | --- |
+| [Chrome 安装说明](https://developer.chrome.com/docs/extensions/get-started/tutorial/hello-world#load-unpacked) | `chrome://extensions` | 加载已解压的扩展程序（Load unpacked） |
+| [Edge 安装说明](https://learn.microsoft.com/en-us/microsoft-edge/extensions/getting-started/extension-sideloading) | `edge://extensions` | 加载解压缩的扩展（Load unpacked） |
+
+比如你有 Chrome 工作、Chrome 个人和 Edge 个人三个 Profile，就在这三个环境各做一次第 2 至 4 步。同一 Profile 里的多个窗口共用这个扩展。
+
+## 体验网页控制台
+
+安装 [Node.js](https://nodejs.org/) 22.22 或更高版本，打开解压后的项目根目录，在地址栏输入 `powershell` 并回车。以下命令都从带有 [package.json](package.json) 的根目录运行。
 
 ~~~powershell
-npm start
+node --version
+npm --prefix web ci
+npm run dev:web
 ~~~
 
-默认监听 http://127.0.0.1:43127，数据放在当前目录的 .tabloom-data。服务启动不会读取浏览器标签，扩展需要显式登记后才会领取命令。
+打开 [Web 控制台](http://localhost:5173)。首次默认使用 **Demo**。在「网页库」搜索 `sqlite.org/wal.html`，展开出现记录，查看「工作主配置」和「个人研究」两个来源。点「检查正文 / 摘要」就能体验阅读流程。Demo 里的归档和恢复使用示例数据，不会操作实际标签。
 
-前端开发时可以指定允许的 Origin。
+## 连接真实浏览器
 
-~~~powershell
-node server/main.mjs --ui-origin http://localhost:5173
-~~~
+实际使用时请保持本机服务和网页控制台运行。旧版扩展本地保存的数据可在扩展选项里导出，不会自动迁入 SQLite。
 
-控制令牌在 .tabloom-data/controller.token，所有业务接口均需要 Bearer 认证。密钥和数据库目录不应随项目代码公开。
+### 1. 启动服务和控制台
 
-## 已实现
-
-| 能力 | 实现 |
-| --- | --- |
-| 多 Profile | 稳定 UUID、浏览器绑定、独立令牌、登记、心跳、改名和凭据轮换 |
-| 归档 | SQLite 事务保存批次、窗口、标签、正文，成功后返回 persisted 确认 |
-| 去重 | 合并页面展示，完整保留每次出现记录和原始来源 |
-| 搜索与统计 | 中文正文/标题/摘要检索，网站跨批次、窗口、日期和 Profile 的出现统计 |
-| 恢复 | 命令固定目标 Profile，代理只读取原归档中的网址，不接受任意恢复 URL |
-| 命令可靠性 | 幂等键、领取租约、开始确认、心跳、取消与未知结果，无自动重放已开始操作 |
-| 离线 Profile | 可显式请求 Windows 唤起已登记的原 Profile，启动与执行成功分别确认 |
-| AI | 已保存正文的原句摘录，Ollama/OpenAI 兼容服务，持久摘要队列、取消和显式重试 |
-| 接口交接 | 33 个操作的 OpenAPI 3.1 契约、TypeScript 数据类型和中文接入文档 |
-
-## 前端和扩展接入
-
-- 阅读 [API 接入文档](docs/API.md)，包含认证、请求示例、分页、状态与错误约定。
-- 使用 [OpenAPI 契约](server/openapi.json) 生成自己的客户端，服务运行时也提供 /openapi.json。
-- [TypeScript 数据类型](server/api-types.d.ts) 供前端引用。
-- [扩展代理模块](extension/backend-agent.js) 提供登记、状态、单次轮询和停用。
-- [命令执行客户端](extension/backend-client.js) 连接 HTTP API，保存确认后才允许关闭标签。
-- [模型配置示例](server/models.example.json) 供服务启动时加载，按文档保留实际使用的模型条目。
-
-参与的每个 Profile 都要加载 extension 文件夹，并使用自己的稳定 ID 登记。固定扩展 ID 为 idmhanbmflcepmihpaclmdiaekddehhm。登记后后台按 30 秒间隔轮询，停用后清除轮询。
-
-## 控制台前端 (`web/`)
-
-`web/` 是面向本机控制端的 React + TypeScript 单页应用，完整覆盖 TabOOM 全部 API 能力：多 Profile 登记/改名/凭据轮换/离线唤起、归档批次查看与按需正文加载、原句摘录、中文全文检索与网站统计、原 Profile 恢复与抓取命令队列（幂等键/取消）、AI 模型与持久摘要队列（取消/显式重试）。
-
-1. 启动允许前端来源的本机后端（同时放行 `http://localhost:5173` 与 `http://127.0.0.1:5173`）：
+新开一个 PowerShell 窗口，在项目根目录运行以下命令，保持该窗口开启。
 
 ~~~powershell
 npm run start:dev-api
 ~~~
 
-2. 安装依赖并启动控制台开发服务（默认 `http://localhost:5173`）：
+打开 [健康检查](http://127.0.0.1:43127/health)，应看到 `data.status` 为 `ok`。在另一个项目根目录终端里运行以下命令，复制本机控制令牌。如果上节的控制台还在运行，跳过最后一行。
 
 ~~~powershell
-npm --prefix web install
+(Get-Content -LiteralPath .\.tabloom-data\controller.token -Raw).Trim() | Set-Clipboard
 npm run dev:web
 ~~~
 
-在连接设置中填入 `npm run token` 输出（或 `.tabloom-data/controller.token` 中）的 Bearer 令牌即可接入实时后端；无需启动后端时，也可直接切换到内置 **Demo 模式** 体验完整交互流程。构建生产产物可执行 `npm run build:web`。
+打开 [控制台](http://localhost:5173) → **连接本机后端** → **连接本机后端 (Live)**。确认服务地址是 `http://127.0.0.1:43127`，粘贴令牌原文，点 **验证并连接本机后端**。Demo 横幅消失后，首次使用的归档库应为空。
 
-## 产品展示页 (`site/`)
+### 2. 在各 Profile 中登记一次
 
-`site/` 是 TabOOM 的产品展示与交互式架构着陆页，内置可交互的 **Tab-OOM 内存模拟器** 与 **OpenAPI 契约目录**。
+1. 右键 TabOOM 图标 → **选项**，或在扩展管理页打开 **详情 → 扩展程序选项**。
+2. 填写当前资料名称、服务端口和控制令牌。默认端口为 `43127`。若用 `npm run start:dev-api -- --port 5175` 启动，扩展填 `5175`，网页控制台的服务地址填 `http://127.0.0.1:5175`。
+3. 需要提取正文和检查关闭前的编辑状态时，勾选网站访问选项。点击 **连接本机服务** 并按浏览器提示授权。扩展会用自己的稳定 ID 登记，无需在网页端生成随机 UUID。
+4. 打开 **网页控制台 → 浏览器配置 → 刷新心跳**，确认名称、浏览器和 ID。其他 Profile 按相同步骤分别接入。
 
-~~~powershell
-npm --prefix site install
-npm run dev:site
+### 3. 从控制台发起归档并恢复
+
+1. 在试用资料中打开几个可以重开的网页。点击 **立刻归档**，选择目标资料，第一次先取消「归档确认落盘后关闭普通标签」。**窗口 ID 留空会处理该资料所有普通窗口**。扩展跳过网页控制台本身、无痕窗口和浏览器内部页。
+2. 点 **派发归档命令**，打开 **命令中心 → 手动刷新**。扩展约每 30 秒检查一次。看到「已完成」后，在 **归档批次** 确认网址、窗口和正文。
+3. 在 **网页库** 输入正文关键词，展开出现记录，点 **检查正文 / 摘要 → 生成摘录**，即可在本机阅读原句。
+4. 选择来源记录旁的 **恢复至原 Profile → 确认派发恢复命令**，或在 **归档批次** 恢复单个窗口或整批。核对页面是否在原 Profile 打开。
+
+先保存重要草稿，再尝试自动关闭。固定页、正在发声的页面、检测到草稿或无法检查的普通页面会保留。休眠标签可能只存网址并关闭。恢复会尝试保留网址、顺序、固定状态和活动标签，无法恢复未提交的输入、滚动位置或标签组。
+
+## 按需生成 AI 摘要
+
+模型由本机后端加载。以已在运行的 Ollama 为例，用 `ollama list` 查看模型名称。在项目根目录创建 `models.local.json`，把下面的模型名替换成实际名称。
+
+~~~json
+[
+  {
+    "id": "local",
+    "provider": "ollama",
+    "endpoint": "http://localhost:11434/api/chat",
+    "model": "替换为本机已有的模型名"
+  }
+]
 ~~~
 
-默认运行在 `http://localhost:5174`。构建静态发布包：
+在后端窗口按 `Ctrl + C` 停止原服务，再运行以下命令。
 
 ~~~powershell
-npm run build:site
+npm run start:dev-api -- --models .\models.local.json
 ~~~
 
-如需一次性构建控制台前端与产品展示页，可运行 `npm run build:all`。
+在 **网页库 → 展开出现记录 → 检查正文 / 摘要** 里点击 **创建摘要任务**，选择模型并提交，到 **AI 摘要** 查看结果。若用远程服务，参考 [OpenAI 兼容配置](server/models.example.json)，只保留实际使用的条目。每次最多发送已保存正文的前 16,000 个字符到选定服务。
 
-## 验证
+## 常见问题
 
-~~~powershell
-npm run test:backend
-npm run test:web
-npm test
-python tests/browser-backend.py
-~~~
+| 现象 | 怎么处理 |
+| --- | --- |
+| 加载扩展提示找不到清单 | 选择直接含 `manifest.json` 的 `extension` 子目录。更新源码后，在扩展管理页点重新加载。 |
+| 控制台仍是 Demo 或连接失败 | 确认使用 `npm run start:dev-api`，Web 端口为 5173。默认令牌文件保留旧名称 `.tabloom-data/controller.token`，注意其中的字母 `l`。 |
+| 命令一直排队 | 打开目标 Profile，确认扩展仍启用。在扩展选项检查登记状态和服务端口，回到网页控制台刷新心跳。 |
+| 命令显示 `unknown` | 操作可能已部分完成。先检查原窗口和归档记录，避免重复恢复。 |
+| 没有正文或摘要按钮 | 重新打开网页，等待加载完成，确认已授予网站权限并勾选保存正文，再归档一次。 |
+| 原 Profile 已经关闭 | 手动打开它。Windows 标准安装也可在「浏览器配置 → 编辑」填写 `chrome://version` 或 `edge://version` 中个人资料路径的末级目录名，如 `Default` 或 `Profile 2`，再点「唤起配置」。Web 端无需另装原生助手。 |
 
-前三个命令无需第三方依赖（其中 `npm run test:web` 启动真实本机 HTTP + 临时 SQLite 服务，验证控制台前端 `HttpTabOomClient` 所依赖的 CORS、认证与全套 API 契约）。全量测试中的两项原生 IndexedDB 测试需要可用 Chromium，会使用临时配置。Python 集成测试需要 Playwright 和可用 Chromium，可用 TABLOOM_CHROMIUM 指定可执行文件。
+## 数据与备份
 
-后端与双临时 Profile 的真实 Chromium 流程已经验证，见 [验证记录](docs/VALIDATION.md)。没有对用户正在使用的 Profile、标签或模型服务进行操作。
+扩展本地归档保存在各 Profile 内。卸载前可在 **扩展选项 → 导出当前 Profile** 保存 JSON。Web 服务默认把数据保存在 `.tabloom-data/archive.sqlite`。备份前先停止后端，复制整个数据目录并妥善保管。数据库没有自动加密。不要公开归档、控制令牌或私有模型配置。
 
-Microsoft Edge 可执行文件、Windows 唤起、真实模型质量、可选权限弹窗以及大规模归档的性能尚未完成实测。当前统计和去重仍需聚合归档元数据。恢复包含网址、窗口、标签顺序、固定状态和活动标签，表单、Cookie、标签组与页面完整状态不属于恢复范围。
+## 开发与验证
+
+- [扩展](extension/) 使用 Manifest V3。[Web 控制台](web/) 使用 React、TypeScript 和 Vite。[本机服务](server/) 使用 Node.js 内置 HTTP 和 SQLite。详见 [API 接入说明](docs/API.md)、[OpenAPI 契约](server/openapi.json) 和 [TypeScript 类型](server/api-types.d.ts)。
+- `npm test` 运行全部 Node 测试。`npm run test:backend` 和 `npm run test:web` 分别检查后端与 Web 接口。安装 Python Playwright 和 Chromium 后，可运行 `python tests/browser-backend.py` 验证双临时 Profile 流程，详见 [验证记录](docs/VALIDATION.md)。
+- [产品展示页](site/) 可用 `npm --prefix site ci` 和 `npm run dev:site` 启动，默认端口 5174。两个前端都安装依赖后，运行 `npm run build:all` 构建。
 
 ## 来源与许可
 
-正文提取的一部分逻辑改编自 Kaivou v2.2.38，原 MIT 版权与许可保留在 [upstream-license.txt](extension/upstream-license.txt)。项目采用 [MIT 许可](LICENSE)。仓库没有包含当前 AGPL 主分支的后续代码。
-
-改名保留既有扩展 ID、数据库名、默认数据目录和通信标识，以继续读取原有归档及配置。
+TabOOM 取名自 Tab 和 OOM（Out of Memory），采用 [MIT 许可](LICENSE)。部分正文提取逻辑改编自 [Kaivou v2.2.38](https://github.com/philffm/kaivou/tree/v2.2.38)，保留了[原版权与许可](extension/upstream-license.txt)。
