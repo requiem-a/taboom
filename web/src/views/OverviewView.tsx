@@ -81,7 +81,6 @@ export function OverviewView({ ctx }: ViewProps) {
     sites: 0,
     batches: 0,
     windows: 0,
-    profiles: ctx.profiles.length,
   };
 
   const browserBreakdown = useMemo(() => {
@@ -285,7 +284,7 @@ export function OverviewView({ ctx }: ViewProps) {
               onClick={() => ctx.navigate('profiles')}
             >
               <span className="kpi-label">已登记配置</span>
-              <span className="kpi-value">{formatNumber(counts.profiles)}</span>
+              <span className="kpi-value">{formatNumber(ctx.profiles.length)}</span>
               <span className="kpi-hint">{browserBreakdown}</span>
             </button>
           </>

@@ -37,7 +37,6 @@ export interface ToastApi {
 
 export interface ViewContext {
   client: TabOomClient;
-  mode: 'live' | 'demo';
   baseUrl: string;
   profiles: Profile[];
   selectedProfileId: string;

@@ -141,6 +141,10 @@ export function BatchesView({ ctx }: ViewProps) {
 
   useEffect(() => {
     if (ctx.focusedBatchId && batches.some((b) => b.id === ctx.focusedBatchId)) {
+      setBrowserFilter('all');
+      setSearchQuery('');
+      setTimeRange('all');
+      setPageIdx(1);
       setExpandedBatchId(ctx.focusedBatchId);
       ctx.setFocusedBatchId('');
     }

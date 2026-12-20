@@ -92,6 +92,18 @@ export async function main(args=process.argv.slice(2)){
   process.once('SIGTERM',()=>close().then(()=>process.exit(0)));
   return {app,close};
 }
+export function reportStartupFailure(error){
+  const code=error&&typeof error==='object'?error.code:undefined;
+  const message=error&&error.message?error.message:String(error);
+  console.error(`TabOOM API could not start${code?` (${code})`:''}: ${message}`);
+  if(code==='EADDRINUSE'){
+    console.error('The port is reserved or already in use. On Windows, Hyper-V, WSL or a container runtime can reserve a whole port range, so binding fails even though nothing is listening.');
+    console.error('Start with another port: npm run start:dev-api -- --port 5175, then update the console service address and the extension option port.');
+  }else if(code==='EACCES'){
+    console.error('The selected port is not permitted for this user. Choose a port above 1024, for example --port 5175.');
+  }
+  console.error('Check the port, data directory, model configuration and Node.js version.');
+}
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
-  main().catch(()=>{console.error('TabOOM API could not start. Check the port, data directory, model configuration and Node.js version.');process.exitCode=1;});
+  main().catch(error=>{reportStartupFailure(error);process.exitCode=1;});
 }

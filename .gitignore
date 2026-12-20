@@ -12,3 +12,6 @@ dist/
 .env
 .env.local
 .DS_Store
+
+# Local design reference screenshots kept outside the repository history.
+/*.webp

@@ -657,7 +657,7 @@ export function ProfilesView({ ctx }: ViewProps) {
               className="input"
               value={regName}
               onChange={(e) => setRegName(e.target.value)}
-              placeholder="例如 工作主配置 / 个人研究"
+              placeholder="例如 Chrome 工作"
               required
             />
           </div>

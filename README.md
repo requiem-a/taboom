@@ -28,7 +28,7 @@ npm --prefix web ci
 npm run dev:web
 ~~~
 
-打开 [Web 控制台](http://localhost:5173)。首次默认使用 **Demo**。在「网页库」搜索 `sqlite.org/wal.html`，展开出现记录，查看「工作主配置」和「个人研究」两个来源。点「检查正文 / 摘要」就能体验阅读流程。Demo 里的归档和恢复使用示例数据，不会操作实际标签。
+打开 [Web 控制台](http://localhost:5173)。首次打开时会提示连接本机服务，成功后只显示本机登记的浏览器和真实归档。
 
 ## 连接真实浏览器
 
@@ -42,14 +42,16 @@ npm run dev:web
 npm run start:dev-api
 ~~~
 
-打开 [健康检查](http://127.0.0.1:43127/health)，应看到 `data.status` 为 `ok`。在另一个项目根目录终端里运行以下命令，复制本机控制令牌。如果上节的控制台还在运行，跳过最后一行。
+打开 [健康检查](http://127.0.0.1:43127/health)，应看到 `data.status` 为 `ok`。如果终端打印 `TabOOM API could not start (EADDRINUSE)`，说明该端口不可用——Windows 的 Hyper-V、WSL 或容器运行时可能整段保留动态端口。改用 `npm run start:dev-api -- --port 5175`，并把之后的健康检查、控制台服务地址和扩展端口都换成 5175。
+
+在另一个项目根目录终端里运行以下命令，复制本机控制令牌。如果上节的控制台还在运行，跳过最后一行。
 
 ~~~powershell
 (Get-Content -LiteralPath .\.tabloom-data\controller.token -Raw).Trim() | Set-Clipboard
 npm run dev:web
 ~~~
 
-打开 [控制台](http://localhost:5173) → **连接本机后端** → **连接本机后端 (Live)**。确认服务地址是 `http://127.0.0.1:43127`，粘贴令牌原文，点 **验证并连接本机后端**。Demo 横幅消失后，首次使用的归档库应为空。
+打开 [控制台](http://localhost:5173)，确认服务地址为 `http://127.0.0.1:43127`，或填写实际启动端口。点「选择令牌文件」并选择 `.tabloom-data/controller.token`，也可粘贴令牌原文。点「验证并连接本机后端」，确认显示「Live 已连接」。
 
 ### 2. 在各 Profile 中登记一次
 
@@ -61,7 +63,7 @@ npm run dev:web
 ### 3. 从控制台发起归档并恢复
 
 1. 在试用资料中打开几个可以重开的网页。点击 **立刻归档**，选择目标资料，第一次先取消「归档确认落盘后关闭普通标签」。**窗口 ID 留空会处理该资料所有普通窗口**。扩展跳过网页控制台本身、无痕窗口和浏览器内部页。
-2. 点 **派发归档命令**，打开 **命令中心 → 手动刷新**。扩展约每 30 秒检查一次。看到「已完成」后，在 **归档批次** 确认网址、窗口和正文。
+2. 点击 **开始归档**。控制台会立即通知扩展领取命令（后台仍有每 30 秒一次的兜底检查），页面顶部会显示进度。完成后统计自动刷新，点击 **查看本次归档** 核对窗口和标签。勾选关闭选项时，提交按钮会显示「归档并关闭普通标签」；如果某个窗口里的普通标签全部被归档并关闭，该窗口会整体关闭。
 3. 在 **网页库** 输入正文关键词，展开出现记录，点 **检查正文 / 摘要 → 生成摘录**，即可在本机阅读原句。
 4. 选择来源记录旁的 **恢复至原 Profile → 确认派发恢复命令**，或在 **归档批次** 恢复单个窗口或整批。核对页面是否在原 Profile 打开。
 
@@ -95,7 +97,8 @@ npm run start:dev-api -- --models .\models.local.json
 | 现象 | 怎么处理 |
 | --- | --- |
 | 加载扩展提示找不到清单 | 选择直接含 `manifest.json` 的 `extension` 子目录。更新源码后，在扩展管理页点重新加载。 |
-| 控制台仍是 Demo 或连接失败 | 确认使用 `npm run start:dev-api`，Web 端口为 5173。默认令牌文件保留旧名称 `.tabloom-data/controller.token`，注意其中的字母 `l`。 |
+| 启动服务失败并提示 `EADDRINUSE` | 端口被系统整段保留或被其他程序占用。换 `npm run start:dev-api -- --port 5175`，同步修改健康检查、控制台服务地址和扩展端口。 |
+| 控制台未连接或连接失败 | 确认后端地址与实际启动端口一致，Web 端口为 5173。默认令牌文件保留旧名称 `.tabloom-data/controller.token`，注意其中的字母 `l`。 |
 | 命令一直排队 | 打开目标 Profile，确认扩展仍启用。在扩展选项检查登记状态和服务端口，回到网页控制台刷新心跳。 |
 | 命令显示 `unknown` | 操作可能已部分完成。先检查原窗口和归档记录，避免重复恢复。 |
 | 没有正文或摘要按钮 | 重新打开网页，等待加载完成，确认已授予网站权限并勾选保存正文，再归档一次。 |
@@ -108,7 +111,7 @@ npm run start:dev-api -- --models .\models.local.json
 ## 开发与验证
 
 - [扩展](extension/) 使用 Manifest V3。[Web 控制台](web/) 使用 React、TypeScript 和 Vite。[本机服务](server/) 使用 Node.js 内置 HTTP 和 SQLite。详见 [API 接入说明](docs/API.md)、[OpenAPI 契约](server/openapi.json) 和 [TypeScript 类型](server/api-types.d.ts)。
-- `npm test` 运行全部 Node 测试。`npm run test:backend` 和 `npm run test:web` 分别检查后端与 Web 接口。安装 Python Playwright 和 Chromium 后，可运行 `python tests/browser-backend.py` 验证双临时 Profile 流程，详见 [验证记录](docs/VALIDATION.md)。
+- `npm test` 运行全部 Node 测试。`npm run test:backend` 和 `npm run test:web` 分别检查后端与 Web 接口。安装 Python Playwright 和 Chromium 后，可运行 `python tests/browser-backend.py` 验证双临时 Profile 流程，运行 `python tests/archive-benchmark.py` 统计不同标签数和页面重量下的归档耗时，详见 [验证记录](docs/VALIDATION.md)。
 - [产品展示页](site/) 可用 `npm --prefix site ci` 和 `npm run dev:site` 启动，默认端口 5174。两个前端都安装依赖后，运行 `npm run build:all` 构建。
 
 ## 来源与许可

@@ -7,7 +7,6 @@ const SESSION_TOKEN_KEY = 'taboom.controller.token.session.v1';
 const PERSIST_TOKEN_KEY = 'taboom.controller.token.local.v1';
 
 interface StoredMeta {
-  mode: 'live' | 'demo';
   baseUrl: string;
   rememberToken: boolean;
 }
@@ -28,22 +27,13 @@ export function loadConnectionConfig(): ConnectionConfig {
     const localToken = rememberToken ? (window.localStorage.getItem(PERSIST_TOKEN_KEY) ?? '') : '';
     const token = sessionToken || localToken;
 
-    let mode: 'live' | 'demo' = meta.mode === 'live' ? 'live' : 'demo';
-    // If live mode was persisted without a token available in this session, fall back to demo
-    // so first load is never broken; user can immediately enter token in ConnectionModal.
-    if (mode === 'live' && !token.trim()) {
-      mode = 'demo';
-    }
-
     return {
-      mode,
       baseUrl,
       token,
       rememberToken,
     };
   } catch {
     return {
-      mode: 'demo',
       baseUrl: DEFAULT_BASE_URL,
       token: '',
       rememberToken: false,
@@ -57,7 +47,6 @@ export function saveConnectionConfig(config: ConnectionConfig): void {
 
   try {
     const meta: StoredMeta = {
-      mode: config.mode,
       baseUrl: cleanUrl,
       rememberToken: config.rememberToken,
     };

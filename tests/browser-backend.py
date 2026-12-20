@@ -5,6 +5,7 @@ override executable discovery. No installed browser profile or model service is 
 """
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import socket
@@ -103,6 +104,50 @@ def webtabs(page):
     return page.evaluate("async () => (await chrome.tabs.query({})).filter(t=>t.url?.startsWith('http://127.0.0.1:')).map(t=>({id:t.id,url:t.url,pinned:t.pinned,windowId:t.windowId})).sort((a,b)=>a.id-b.id)")
 
 
+def check_web_capture(context, backend, profile_id, data_dir):
+    """Exercise the real web client against the disposable backend, without forcing a poll."""
+    page = context.new_page()
+    page.set_default_timeout(8000)
+    page.route("https://**/*", lambda route: route.abort())
+    page.goto("http://localhost:5173/", wait_until="domcontentloaded")
+    page.get_by_role("dialog", name="连接本机后端").wait_for()
+    assert "Demo" not in page.locator("body").inner_text()
+    page.locator("#taboom-base-url").fill(backend)
+    with page.expect_file_chooser() as chooser:
+        page.get_by_role("button", name="选择令牌文件").click()
+    chooser.value.set_files(str(data_dir / "controller.token"))
+    page.get_by_role("button", name="验证并连接本机后端").click()
+    page.get_by_text("Live 已连接", exact=True).wait_for()
+    page.get_by_role("button", name=re.compile("出现标签数 5 ")).wait_for()
+    capture = page.get_by_role("button", name="立刻归档", exact=True)
+    capture.click()
+    page.locator("#capture-profile-select").select_option(value=profile_id)
+    with page.expect_response(lambda r: r.url == backend + "/api/v1/commands" and r.request.method == "POST") as submitted:
+        page.get_by_role("button", name="开始归档").click()
+    assert submitted.value.json()["data"]["payload"]["close"] is False
+    started = time.monotonic()
+    command_id = submitted.value.json()["data"]["id"]
+    progress = page.get_by_role("region", name="归档动态")
+    progress.get_by_text(re.compile("等待扩展领取|准备归档|正在保存标签")).wait_for()
+    capture.click()
+    page.locator("#capture-profile-select").select_option(value=profile_id)
+    assert page.get_by_role("button", name="归档进行中").is_disabled()
+    page.get_by_role("button", name="取消", exact=True).click()
+    page.reload(wait_until="domcontentloaded")
+    # The console posts a hint that wakes the extension immediately; without that
+    # bridge the command would wait for the next 30-second alarm tick.
+    progress.get_by_text(re.compile("已归档 1 个标签.*关闭 0 个.*保留 1 个")).wait_for(timeout=12000)
+    controller = (data_dir / "controller.token").read_text(encoding="utf-8").strip()
+    _, envelope = request(backend, "/api/v1/commands/" + command_id, controller)
+    assert envelope["data"]["status"] == "succeeded"
+    elapsed = time.monotonic() - started
+    assert elapsed < 12, f"Queued command waited {elapsed:.1f}s for the extension; the dashboard bridge did not wake it"
+    page.get_by_role("button", name=re.compile("出现标签数 6 ")).wait_for()
+    progress.get_by_role("button", name="查看本次归档").click()
+    page.get_by_role("button", name="恢复此窗口", exact=True).wait_for()
+    print(f"PASS web: no seeded data, queued progress, duplicate prevention, reload, immediate extension wake-up ({elapsed:.1f}s), automatic counts and batch link.")
+
+
 def stop_process(process):
     if process.poll() is not None:
         return
@@ -139,7 +184,11 @@ def main():
                 port = listener.getsockname()[1]
             backend = f"http://127.0.0.1:{port}"
             data_dir = workspace / "server-data"
-            server = subprocess.Popen([node, str(ROOT / "server/main.mjs"), "--data-dir", str(data_dir), "--port", str(port)],
+            args = [node, str(ROOT / "server/main.mjs"), "--data-dir", str(data_dir), "--port", str(port)]
+            test_web = os.environ.get("TABOOM_TEST_WEB") == "1"
+            if test_web:
+                args.extend(["--ui-origin", "http://localhost:5173"])
+            server = subprocess.Popen(args,
                                       cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             cleanup.callback(stop_process, server)
             deadline = time.monotonic() + 20
@@ -235,6 +284,8 @@ def main():
                     print("PASS real Chromium backend flow: 2 disposable Profiles, 2 captures, 3 archived windows, 5 occurrences, 3 deduplicated pages, 4 restored tabs; pinned/draft protection and cross-Profile rejection verified.")
                     browser_name="Microsoft Edge" if "msedge" in executable.name.lower() else "Chrome-compatible Chromium"
                     print(f"No actual user profiles, helper wake calls, or model calls were used. Browser tested: {browser_name}.")
+                    if test_web:
+                        check_web_capture(contexts[1], backend, me_b["id"], data_dir)
                 finally:
                     for context in reversed(contexts):
                         context.close()

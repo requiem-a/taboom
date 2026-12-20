@@ -7,7 +7,18 @@ async function reconcileAgent(){
   else await chrome.alarms.clear(ALARM);
 }
 const poll=()=>pollOnce().catch(()=>{});
+const DASHBOARD_ORIGINS=new Set(['http://localhost:5173','http://127.0.0.1:5173']);
+function fromDashboard(sender){
+  if(sender?.id!==chrome.runtime.id||!sender.tab)return false;
+  try{return DASHBOARD_ORIGINS.has(new URL(sender.tab.pendingUrl||sender.tab.url||'').origin);}catch{return false;}
+}
 chrome.alarms.onAlarm.addListener(alarm=>{if(alarm.name===ALARM)poll();});
+// The console reports a freshly queued command; poll at once instead of waiting for the alarm.
+chrome.runtime.onMessage.addListener((message,sender)=>{
+  if(message?.target!=='taboom.dashboard'||message.action!=='poll-now')return;
+  if(!fromDashboard(sender))return;
+  poll();
+});
 chrome.runtime.onStartup.addListener(()=>reconcileAgent().then(poll).catch(()=>{}));
 chrome.runtime.onInstalled.addListener(()=>reconcileAgent().catch(()=>{}));
 chrome.storage.onChanged.addListener((changes,area)=>{

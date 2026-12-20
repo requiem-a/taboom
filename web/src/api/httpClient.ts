@@ -26,6 +26,7 @@ import {
   type WakeResponse,
 } from '../types/api';
 import { isValidIdempotencyKey, makeIdempotencyKey } from './idempotency';
+import { requestExtensionPoll } from './extensionBridge';
 import { DEFAULT_BASE_URL, normalizeBaseUrl } from './storage';
 
 export { TabOomApiError };
@@ -356,12 +357,14 @@ export class HttpTabOomClient implements TabOomClient {
     );
   }
 
-  createCommand(input: CommandInput, idempotencyKey?: string): Promise<Command> {
-    return this.request<Command>('/api/v1/commands', {
+  async createCommand(input: CommandInput, idempotencyKey?: string): Promise<Command> {
+    const command = await this.request<Command>('/api/v1/commands', {
       method: 'POST',
       body: input,
       idempotencyKey: idempotencyKey ?? makeIdempotencyKey(`cmd-${input.type}`),
     });
+    requestExtensionPoll();
+    return command;
   }
 
   listCommands(params?: { profileId?: string; limit?: number }): Promise<Command[]> {

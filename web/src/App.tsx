@@ -19,21 +19,20 @@ import {
   Terminal,
   X,
 } from 'lucide-react';
-import { createDemoClient } from './api/demoClient';
 import { createHttpClient } from './api/httpClient';
 import { loadConnectionConfig, saveConnectionConfig } from './api/storage';
 import { ConnectionModal } from './components/ConnectionModal';
+import { CaptureFeedback, isPendingCapture } from './components/CaptureFeedback';
 import { QuickCaptureModal } from './components/QuickCaptureModal';
 import { RightInspectorDock } from './components/TabInspectorDrawer';
 import { ToastViewport, useToast } from './components/Toast';
-import { BrowserIcon, SiteGlyph, StatusBadge } from './components/ui';
+import { BrowserIcon, EmptyState, SiteGlyph, StatusBadge } from './components/ui';
 import type {
   Capabilities,
   Command,
   ConnectionConfig,
   Profile,
   Site,
-  TabOomClient,
 } from './types/api';
 import type { NavigateOptions, NavRoute, TabInspectorTarget, ViewContext } from './types/views';
 import {
@@ -85,9 +84,9 @@ export function App() {
   const [refreshDataEpoch, setRefreshDataEpoch] = useState<number>(0);
 
   const [capabilities, setCapabilities] = useState<Capabilities | null>(null);
-  const [connectionOk, setConnectionOk] = useState<boolean>(true);
+  const [connectionOk, setConnectionOk] = useState(false);
 
-  const [connectionModalOpen, setConnectionModalOpen] = useState<boolean>(false);
+  const [connectionModalOpen, setConnectionModalOpen] = useState(!config.token);
   const [captureModalOpen, setCaptureModalOpen] = useState<boolean>(false);
   const [captureInitialProfileId, setCaptureInitialProfileId] = useState<string | undefined>(
     undefined
@@ -100,20 +99,14 @@ export function App() {
   const [helpOpen, setHelpOpen] = useState<boolean>(false);
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
-  const demoClientRef = useRef<TabOomClient | null>(null);
   const { toasts, toast } = useToast();
 
   const route = historyStack[historyIndex] ?? 'overview';
 
-  const client = useMemo<TabOomClient>(() => {
-    if (config.mode === 'demo') {
-      if (!demoClientRef.current) {
-        demoClientRef.current = createDemoClient();
-      }
-      return demoClientRef.current;
-    }
-    return createHttpClient(config.baseUrl, config.token);
-  }, [config.mode, config.baseUrl, config.token]);
+  const client = useMemo(
+    () => createHttpClient(config.baseUrl, config.token),
+    [config.baseUrl, config.token]
+  );
 
   const bumpDataEpoch = useCallback(() => {
     setRefreshDataEpoch((n) => n + 1);
@@ -139,6 +132,7 @@ export function App() {
   }, [client, toast]);
 
   useEffect(() => {
+    if (!config.token) return;
     let active = true;
     void (async () => {
       try {
@@ -165,7 +159,7 @@ export function App() {
     return () => {
       active = false;
     };
-  }, [client, refreshDataEpoch, toast]);
+  }, [client, config.token, refreshDataEpoch, toast]);
 
   // Fetch top sites for the currently selected Profile to power sidebar quick sub-tree
   useEffect(() => {
@@ -268,11 +262,7 @@ export function App() {
         setCapabilities(verifiedCapabilities);
       }
       setConnectionOk(true);
-      if (next.mode === 'live') {
-        toast.success('已连接本机 TabOOM 服务', next.baseUrl);
-      } else {
-        toast.info('已切换至 Demo 演示模式', '所有数据与状态操作仅在浏览器内存中模拟');
-      }
+      toast.success('已连接本机 TabOOM 服务', next.baseUrl);
     },
     [toast]
   );
@@ -309,7 +299,6 @@ export function App() {
   const viewContext = useMemo<ViewContext>(
     () => ({
       client,
-      mode: config.mode,
       baseUrl: config.baseUrl,
       profiles,
       selectedProfileId,
@@ -336,7 +325,6 @@ export function App() {
     }),
     [
       client,
-      config.mode,
       config.baseUrl,
       profiles,
       selectedProfileId,
@@ -354,6 +342,33 @@ export function App() {
       inspectTab,
     ]
   );
+
+  const connectionDialog = (
+    <ConnectionModal
+      open={connectionModalOpen}
+      onClose={() => setConnectionModalOpen(false)}
+      config={config}
+      onSave={handleSaveConnection}
+    />
+  );
+
+  if (!config.token) {
+    return (
+      <main className="workbench-root" style={{ justifyContent: 'center' }}>
+        <EmptyState
+          icon={<Radio size={22} />}
+          title="TabOOM 尚未连接"
+          description="连接本机服务后，即可查看已登记的浏览器和真实归档。"
+          action={
+            <button className="btn btn-primary" onClick={() => setConnectionModalOpen(true)}>
+              连接本机后端
+            </button>
+          }
+        />
+        {connectionDialog}
+      </main>
+    );
+  }
 
   return (
     <div className="workbench-root">
@@ -439,7 +454,7 @@ export function App() {
             onClick={() => setConnectionModalOpen(true)}
           >
             <Plus size={14} />
-            <span>{config.mode === 'demo' ? '连接本机后端' : '后端连接'}</span>
+            <span>后端连接</span>
           </button>
 
           {/* Activity Bell Popover */}
@@ -604,16 +619,21 @@ export function App() {
             <span className="controller-chip-text">
               <span className="controller-chip-name">本机控制台</span>
               <span className="controller-chip-role">
-                {config.mode === 'demo'
-                  ? 'Demo 沙盒'
-                  : connectionOk
-                    ? 'Controller · Live'
-                    : '连接异常'}
+                {connectionOk ? 'Controller · Live' : '尚未连接'}
               </span>
             </span>
           </button>
         </div>
       </header>
+
+      <CaptureFeedback
+        client={client}
+        commands={recentCommands}
+        profiles={profiles}
+        setCommands={setRecentCommands}
+        onComplete={bumpDataEpoch}
+        navigate={navigate}
+      />
 
       {/* Main 3-Column Workbench Body */}
       <div className="workbench-body">
@@ -771,7 +791,7 @@ export function App() {
           <div className="sidebar-footer">
             <button
               type="button"
-              className={`connection-card ${config.mode === 'live' && !connectionOk ? 'error' : ''}`}
+              className={`connection-card ${!connectionOk ? 'error' : ''}`}
               onClick={() => setConnectionModalOpen(true)}
             >
               <span className="connection-card-icon">
@@ -780,11 +800,7 @@ export function App() {
               <span className="connection-card-body">
                 <span className="connection-card-host">本机连接: {displayHost}</span>
                 <span className="connection-card-mode">
-                  {config.mode === 'demo'
-                    ? 'Demo 模式'
-                    : connectionOk
-                      ? 'Live 已连接'
-                      : '连接异常 · 点击检查'}
+                  {connectionOk ? 'Live 已连接' : '尚未连接 · 点击检查'}
                 </span>
               </span>
             </button>
@@ -820,12 +836,7 @@ export function App() {
       </div>
 
       {/* Modals & Toasts */}
-      <ConnectionModal
-        open={connectionModalOpen}
-        onClose={() => setConnectionModalOpen(false)}
-        config={config}
-        onSave={handleSaveConnection}
-      />
+      {connectionDialog}
 
       <QuickCaptureModal
         open={captureModalOpen}
@@ -833,10 +844,10 @@ export function App() {
         profiles={profiles}
         initialProfileId={captureInitialProfileId}
         client={client}
-        toast={toast}
-        onDispatched={() => {
+        pending={recentCommands.filter(isPendingCapture)}
+        onDispatched={cmd => {
+          setRecentCommands(previous => [cmd, ...previous.filter(item => item.id !== cmd.id)].slice(0, 20));
           bumpDataEpoch();
-          void refreshProfiles();
         }}
       />
 

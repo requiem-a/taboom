@@ -66,7 +66,7 @@ export function CommandsView({ ctx }: ViewProps) {
   const [loadError, setLoadError] = useState<{ title: string; detail: string } | null>(null);
 
   const [filter, setFilter] = useState<CommandFilter>('all');
-  const [autoRefresh, setAutoRefresh] = useState(false);
+  const [autoRefresh, setAutoRefresh] = useState(true);
   const [expandedIds, setExpandedIds] = useState<Set<string>>(() => new Set());
 
   const [cancelTarget, setCancelTarget] = useState<Command | null>(null);

@@ -337,7 +337,6 @@ export interface SiteListResponse {
 }
 
 export interface ConnectionConfig {
-  mode: 'live' | 'demo';
   baseUrl: string;
   token: string;
   rememberToken: boolean;

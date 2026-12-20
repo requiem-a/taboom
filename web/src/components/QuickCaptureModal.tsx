@@ -1,9 +1,8 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { AlertTriangle, Archive, Loader2, ShieldCheck } from 'lucide-react';
 import { makeIdempotencyKey } from '../api/idempotency';
-import type { CapturePayload, Profile, TabOomClient } from '../types/api';
-import type { ToastApi } from '../types/views';
-import { humanizeApiError, shortId } from '../utils/format';
+import type { CapturePayload, Command, Profile, TabOomClient } from '../types/api';
+import { humanizeApiError } from '../utils/format';
 import { BrowserIcon, Modal, PresenceBadge } from './ui';
 
 function parseWindowIds(
@@ -44,7 +43,7 @@ export function QuickCaptureModal({
   profiles,
   initialProfileId,
   client,
-  toast,
+  pending,
   onDispatched,
 }: {
   open: boolean;
@@ -52,8 +51,8 @@ export function QuickCaptureModal({
   profiles: Profile[];
   initialProfileId?: string;
   client: TabOomClient;
-  toast: ToastApi;
-  onDispatched: (commandId: string, profileId: string) => void;
+  pending: Command[];
+  onDispatched: (command: Command) => void;
 }) {
   const [profileId, setProfileId] = useState('');
   const [readText, setReadText] = useState(true);
@@ -76,9 +75,11 @@ export function QuickCaptureModal({
   }, [open, initialProfileId, profiles]);
 
   const selectedProfile = profiles.find((p) => p.id === profileId) ?? null;
+  const alreadyQueued = pending.some(cmd => cmd.profileId === profileId);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    if (busy || alreadyQueued) return;
     if (!selectedProfile) {
       setError('请先选择一个已登记的浏览器 Profile。');
       return;
@@ -107,11 +108,7 @@ export function QuickCaptureModal({
         },
         makeIdempotencyKey('capture')
       );
-      toast.success(
-        `已向「${selectedProfile.name}」派发归档命令`,
-        `命令 ${shortId(cmd.id)} 已入队 · 扩展约每 30 秒轮询领取`
-      );
-      onDispatched(cmd.id, selectedProfile.id);
+      onDispatched(cmd);
       onClose();
     } catch (err) {
       const { title, detail } = humanizeApiError(err);
@@ -125,8 +122,8 @@ export function QuickCaptureModal({
     <Modal
       open={open}
       onClose={busy ? () => undefined : onClose}
-      title="立刻发起归档抓取"
-      subtitle="向指定浏览器 Profile 的 TabOOM 扩展派发一条安全、幂等的归档命令"
+      title="立刻归档"
+      subtitle="选择要保存的浏览器资料和窗口。扩展在线时通常几秒内开始执行。"
       footer={
         <>
           <button type="button" className="btn btn-secondary" onClick={onClose} disabled={busy}>
@@ -136,10 +133,10 @@ export function QuickCaptureModal({
             type="submit"
             form="quick-capture-form"
             className="btn btn-primary"
-            disabled={busy || profiles.length === 0}
+            disabled={busy || !selectedProfile || alreadyQueued}
           >
             {busy ? <Loader2 size={14} className="spin" /> : <Archive size={14} />}
-            <span>派发归档命令</span>
+            <span>{busy ? '正在提交…' : alreadyQueued ? '归档进行中' : closeTabs ? '归档并关闭普通标签' : '开始归档'}</span>
           </button>
         </>
       }
@@ -211,8 +208,7 @@ export function QuickCaptureModal({
             <div>
               <div style={{ fontWeight: 600, fontSize: 13 }}>归档确认落盘后关闭普通标签</div>
               <div className="text-xs text-muted">
-                扩展只有在收到本机 SQLite 的 <code className="mono">persisted: true</code>{' '}
-                确认后才会尝试关闭；固定页、发声页、检测到草稿或无法检查的页面会被保留。
+                确认保存后尝试关闭。固定页、正在发声或检测到草稿的页面会保留。休眠页可能只保存网址并关闭。
               </div>
             </div>
           </label>
@@ -233,11 +229,12 @@ export function QuickCaptureModal({
             />
           </div>
 
-          <div className="callout callout-info">
+          <div className={`callout ${alreadyQueued || closeTabs ? 'callout-amber' : 'callout-info'}`}>
             <ShieldCheck size={15} style={{ flexShrink: 0, marginTop: 2 }} />
             <div>
-              命令由目标 Profile 扩展主动领取并执行，服务端绝不直接关闭浏览器标签。如目标
-              Profile 离线，命令将安全保持排队状态。
+              {alreadyQueued ? '该浏览器已有归档任务，请等待完成或到命令中心查看进度。'
+                : closeTabs ? '保存后会尝试关闭所选范围内的普通标签，请先保存草稿。窗口 ID 留空时会处理全部普通窗口。'
+                : '只保存，不关闭标签。提交后可在页面顶部查看进度和归档结果。'}
             </div>
           </div>
         </form>

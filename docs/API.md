@@ -122,7 +122,7 @@ const { counts, sites } = envelope.data
 
 [backend-client.js](../extension/backend-client.js) 提供每个 Profile 的 HTTP 客户端，包括 `heartbeat`、`uploadBatch`、`claim`、`start`、`heartbeatCommand`、`complete` 和 `fetchBatch`。客户端校验 Profile 归属，上传只有收到 `persisted: true` 且来源匹配才视为保存成功。
 
-[backend-agent.js](../extension/backend-agent.js) 提供 `enrollAgent`、`connectAgent`、`configureAgent`、`clearAgent`、`agentStatus` 和 `pollOnce`。模块本身不会因为导入自动联网。它用扩展本机保存的稳定 UUID 完成首次登记，或验证同一 UUID 的既有 Profile 令牌后保存连接配置。下面展示手动调用和主动轮询，已安装扩展的后台也会根据启用配置安排轮询。
+[backend-agent.js](../extension/backend-agent.js) 提供 `enrollAgent`、`connectAgent`、`configureAgent`、`clearAgent`、`agentStatus` 和 `pollOnce`。模块本身不会因为导入自动联网。它用扩展本机保存的稳定 UUID 完成首次登记，或验证同一 UUID 的既有 Profile 令牌后保存连接配置。下面展示手动调用和主动轮询，已安装扩展的后台也会根据启用配置安排轮询。本机控制台派发命令后还会通过 [dashboard-bridge.js](../extension/dashboard-bridge.js) 立即唤醒后台领取，无需等待下一次 alarm。
 
 ```javascript
 const { initProfile } = await import('./store.js')
@@ -164,7 +164,7 @@ const enrollment = await chrome.runtime.sendMessage({
 
 同一消息通道支持 `status`、`poll` 和 `clear`，返回 `{ data }` 或 `{ error }`。这个扩展内部消息不使用 HTTP 的 requestId 信封。`clear` 删除本 Profile 的后端连接，`poll` 明确执行单次领取。
 
-登记启用后，后台安排约 30 秒一次的 `chrome.alarms` 轮询。存储配置变化和浏览器启动时也会协调轮询。这个行为来自用户已启用的后台配置，而不是任意导入模块。停用后清除轮询 alarm。目标 Profile 未运行时不能依赖 alarm 唤醒整个浏览器。
+登记启用后，后台安排约 30 秒一次的 `chrome.alarms` 轮询作为兜底。控制台在使用 `createCommand` 成功派发后会向页面内桥接发送一次性提示，后台收到后立即执行一次领取；存储配置变化和浏览器启动时也会协调轮询。这个行为来自用户已启用的后台配置，而不是任意导入模块。停用后清除轮询 alarm。目标 Profile 未运行时不能依赖 alarm 唤醒整个浏览器。
 
 ## 保存归档与安全关闭
 
@@ -428,4 +428,3 @@ SQLite 保存在本机，记录中可能包含完整 URL、标题、正文及摘
 正文按需加载降低日常面板内存占用。页面去重、计数和站点统计在 SQLite 聚合，页面接口只读取当前页的出现记录，临时匹配表写入文件，SQLite 页面缓存限制为 8 MiB。仍需根据目标数据规模测量实际磁盘数据库上的查询和响应时间。
 
 当前没有云端同步服务、账号系统、自动访问时长追踪或网页完整状态恢复。可选助手暂仅支持 Windows 的 Chrome/Edge 标准安装和默认 User Data。接口开发应继续围绕原 Profile 路由、保存确认和明确用户动作，不要通过额外自动化绕过这些保证。
-

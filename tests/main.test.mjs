@@ -112,6 +112,27 @@ test('CLI refuses invalid model configuration before opening its database or cal
   }
 });
 
+test('CLI reports why the port is unavailable and how to retry instead of a bare failure', {timeout:15000},async()=>{
+  const directory=await mkdtemp(path.join(tmpdir(),'tabloom-cli-port-'));
+  const blocker=createServer();
+  await new Promise((resolve,reject)=>{blocker.once('error',reject);blocker.listen(0,'127.0.0.1',resolve);});
+  let process;
+  try {
+    const port=blocker.address().port;
+    process=launch(['start','--data-dir',directory,'--port',String(port)]);
+    const exited=await waitExit(process);
+    assert.equal(exited.code,1);
+    assert.match(process.output,/EADDRINUSE/,'startup prints the underlying socket error');
+    assert.match(process.output,/--port 5175/,'startup suggests another port');
+    assert.doesNotMatch(process.output,/API listening/);
+    await assert.rejects(access(path.join(directory,'server.lock')),{code:'ENOENT'});
+  } finally {
+    if(process)await stop(process);
+    await new Promise(resolve=>blocker.close(resolve));
+    await rm(directory,{recursive:true,force:true,maxRetries:5,retryDelay:100});
+  }
+});
+
 test('model config resolves explicitly named environment credentials without mutating or logging them',async()=>{
   const directory=await mkdtemp(path.join(tmpdir(),'tabloom-model-config-'));
   const variable='TABLOOM_TEST_PRIVATE_'+randomUUID().replaceAll('-','');

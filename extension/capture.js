@@ -62,6 +62,20 @@ async function mapLimit(items, run) {
   return results;
 }
 
+/** Re-checks one captured tab right before closing it. Returns the tab or null when it must stay open. */
+async function closableTab({ original, record, documentId, documentKey }) {
+  if (record.protectedReason) return null;
+  const fresh = await getTab(record.id);
+  if (!sameTab(fresh, original) || fresh.pinned || fresh.audible) return null;
+  if (!fresh.discarded) {
+    const page = await inspect(fresh, false, documentId);
+    if (!page || page.hasDraft || (documentKey && page.documentKey !== documentKey)) return null;
+  }
+  const checked = await getTab(record.id);
+  if (!sameTab(checked, original) || checked.pinned || checked.audible) return null;
+  return checked;
+}
+
 /** commit must resolve only after the entire batch is durably stored. */
 export async function capture(windows, { close = false, readText = false, commit, onProgress } = {}) {
   if (typeof commit !== 'function') throw new TypeError('A durable commit function is required');
@@ -104,18 +118,41 @@ export async function capture(windows, { close = false, readText = false, commit
   if (!entries.length) return { batch, closed: 0, kept: 0, skipped };
   await commit(batch);
   let closed = 0;
-  if (close) await mapLimit(entries, async ({ original, record, documentId, documentKey }) => {
-    if (record.protectedReason) return;
-    const fresh = await getTab(record.id);
-    if (!sameTab(fresh, original) || fresh.pinned || fresh.audible) return;
-    if (!fresh.discarded) {
-      const page = await inspect(fresh, false, documentId);
-      if (!page || page.hasDraft || (documentKey && page.documentKey !== documentKey)) return;
+  if (close) {
+    const closedIds = new Set();
+    // Remove whole windows first: one browser call per window is about twice as
+    // fast as closing the same tabs one by one, and it never closes a window
+    // that still holds a tab outside this archive.
+    const closableByWindow = new Map();
+    for (const entry of entries) {
+      if (entry.record.protectedReason) continue;
+      const group = closableByWindow.get(entry.original.windowId) ?? new Map();
+      group.set(entry.record.id, entry);
+      closableByWindow.set(entry.original.windowId, group);
     }
-    const checked = await getTab(record.id);
-    if (!sameTab(checked, original) || checked.pinned || checked.audible) return;
-    try { await chrome.tabs.remove(record.id); closed++; } catch { /* Keep tabs whose close failed. */ }
-  });
+    for (const [windowId, group] of closableByWindow) {
+      const snapshot = windows.find((win) => win.id === windowId);
+      const candidates = snapshot?.tabs ?? [];
+      if (!candidates.length || candidates.length !== group.size) continue;
+      let current;
+      try { current = await chrome.tabs.query({ windowId }); } catch { continue; }
+      if (current.length !== candidates.length || !current.every((tab) => group.has(tab.id))) continue;
+      const verified = await mapLimit(candidates, async (tab) => {
+        const entry = group.get(tab.id);
+        return Boolean(entry) && Boolean(await closableTab(entry));
+      });
+      if (!verified.every(Boolean)) continue;
+      try {
+        await chrome.windows.remove(windowId);
+        for (const tab of candidates) closedIds.add(tab.id);
+        closed += candidates.length;
+      } catch { /* Fall back to closing the tabs one by one below. */ }
+    }
+    await mapLimit(entries.filter((entry) => !closedIds.has(entry.record.id)), async (entry) => {
+      if (!(await closableTab(entry))) return;
+      try { await chrome.tabs.remove(entry.record.id); closed++; } catch { /* Keep tabs whose close failed. */ }
+    });
+  }
   return { batch, closed, kept: entries.length - closed, skipped };
 }
 

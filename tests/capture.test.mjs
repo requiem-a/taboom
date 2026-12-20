@@ -6,20 +6,27 @@ import { extractPage } from '../extension/extractor.js';
 const makeTab = (id, changes = {}) => ({ id, windowId: 1, index: id - 1, url: `https://example.com/${id}`, title: `Page ${id}`, active: id === 1, pinned: false, audible: false, discarded: false, ...changes });
 
 function install(tabs = [makeTab(1)], page = () => ({})) {
-  const state = { tabs: new Map(tabs.map((tab) => [tab.id, { ...tab }])), removed: [], inspected: [], events: [], writes: [] };
+  const state = { tabs: new Map(tabs.map((tab) => [tab.id, { ...tab }])), removed: [], removedWindows: [], inspected: [], events: [], writes: [] };
   globalThis.chrome = {
     windows: {
       getAll: async () => [{ id: 1, focused: true, type: 'normal', tabs: [...state.tabs.values()] }],
       create: async (options) => {
         state.events.push(['window', options]);
         return { id: 20, tabs: options.url.map((url, i) => ({ id: 100 + i, url, index: i })) };
+      },
+      remove: async (id) => {
+        state.events.push(['window-remove', id]);
+        state.removedWindows.push(id);
+        for (const [tabId, tab] of [...state.tabs]) if (tab.windowId === id) state.tabs.delete(tabId);
       }
     },
     tabs: {
       get: async (id) => { if (!state.tabs.has(id)) throw new Error('Gone'); return { ...state.tabs.get(id) }; },
       remove: async (id) => { state.events.push(['close', id]); state.removed.push(id); state.tabs.delete(id); },
       update: async (id, options) => { state.events.push(['update', id, options]); },
-      query: async () => []
+      query: async ({ windowId } = {}) => [...state.tabs.values()]
+        .filter((tab) => windowId === undefined || tab.windowId === windowId)
+        .map((tab) => ({ ...tab }))
     },
     scripting: {
       executeScript: async (options) => {
@@ -137,6 +144,36 @@ test('discarded pages are archived without waking or inspecting them', async () 
   assert.equal(result.closed, 1);
   assert.equal(result.batch.windows[0].tabs[0].contentStatus, 'discarded');
   assert.deepEqual(state.inspected, []);
+});
+
+test('a fully closable window is closed with one window call', async () => {
+  const state = install([makeTab(1), makeTab(2), makeTab(3)]);
+  const result = await capture(await listWindows(), { close: true, commit: async () => {} });
+  assert.equal(result.closed, 3);
+  assert.equal(result.kept, 0);
+  assert.deepEqual(state.removedWindows, [1]);
+  assert.deepEqual(state.removed, []);
+  assert.equal(state.tabs.size, 0);
+});
+
+test('a window with a tab outside the archive is never removed wholesale', async () => {
+  const state = install([makeTab(1), makeTab(2), makeTab(3, { url: 'chrome://settings' })]);
+  const result = await capture(await listWindows(), { close: true, commit: async () => {} });
+  assert.equal(result.closed, 2);
+  assert.equal(result.kept, 0);
+  assert.deepEqual(state.removedWindows, []);
+  assert.deepEqual(state.removed, [1, 2]);
+  assert.ok(state.tabs.has(3));
+});
+
+test('a draft that appears after commit keeps that tab and its window open', async () => {
+  let committed = false;
+  const state = install([makeTab(1), makeTab(2)], (tab) => (committed && tab.id === 2 ? { hasDraft: true } : {}));
+  const result = await capture(await listWindows(), { close: true, commit: async () => { committed = true; } });
+  assert.equal(result.closed, 1);
+  assert.equal(result.kept, 1);
+  assert.deepEqual(state.removedWindows, []);
+  assert.deepEqual(state.removed, [1]);
 });
 
 test('capture uses bounded extraction concurrency and survives progress callback errors', async () => {
