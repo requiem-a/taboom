@@ -1109,6 +1109,38 @@
         }
       }
     },
+    "/api/v1/windows": {
+      "get": {
+        "summary": "List recent normal browser windows by Profile",
+        "description": "Reports expire after 90 seconds. A missing report differs from a report with no windows. Profile credentials can only read their own report.",
+        "tags": ["Profiles"],
+        "x-roles": ["controller", "profile"],
+        "parameters": [
+          { "in": "query", "name": "profileId", "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "responses": {
+          "200": {
+            "description": "Live window previews held only in memory.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["data", "requestId"],
+                  "properties": {
+                    "data": { "type": "array", "items": { "$ref": "#/components/schemas/ProfileWindows" } },
+                    "requestId": { "type": "string", "format": "uuid" }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Invalid request, credentials, or Profile scope.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorEnvelope" } } }
+          }
+        }
+      }
+    },
     "/api/v1/profiles/{profileId}/heartbeat": {
       "post": {
         "summary": "Record target agent presence",
@@ -1256,11 +1288,11 @@
         ],
         "requestBody": {
           "required": true,
-          "description": "Content-Type application/json. Maximum request body 32 MiB.",
+          "description": "An empty object updates presence only. Include windows to replace the live preview.",
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Empty"
+                "$ref": "#/components/schemas/ProfileHeartbeat"
               }
             }
           }
@@ -5244,6 +5276,47 @@
         "properties": {},
         "required": [],
         "additionalProperties": false
+      },
+      "TabPreview": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["site", "title", "active", "pinned", "audible"],
+        "properties": {
+          "site": { "type": "string", "minLength": 1, "maxLength": 255, "pattern": "^[^\\s/?#@]+$" },
+          "title": { "type": "string", "maxLength": 160 },
+          "active": { "type": "boolean" },
+          "pinned": { "type": "boolean" },
+          "audible": { "type": "boolean" }
+        }
+      },
+      "WindowPreview": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "focused", "minimized", "total", "tabs"],
+        "properties": {
+          "id": { "type": "integer", "minimum": 0 },
+          "focused": { "type": "boolean" },
+          "minimized": { "type": "boolean" },
+          "total": { "type": "integer", "minimum": 0 },
+          "tabs": { "type": "array", "maxItems": 10000, "items": { "$ref": "#/components/schemas/TabPreview" } }
+        }
+      },
+      "ProfileHeartbeat": {
+        "type": "object",
+        "description": "Unique window IDs, at most 10000 eligible tabs across all windows. Each total includes ineligible tabs.",
+        "additionalProperties": false,
+        "properties": {
+          "windows": { "type": "array", "maxItems": 1000, "items": { "$ref": "#/components/schemas/WindowPreview" } }
+        }
+      },
+      "ProfileWindows": {
+        "type": "object",
+        "required": ["profileId", "updatedAt", "windows"],
+        "properties": {
+          "profileId": { "type": "string", "format": "uuid" },
+          "updatedAt": { "type": "integer", "minimum": 0 },
+          "windows": { "type": "array", "maxItems": 1000, "items": { "$ref": "#/components/schemas/WindowPreview" } }
+        }
       },
       "Profile": {
         "type": "object",

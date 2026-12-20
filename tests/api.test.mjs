@@ -78,6 +78,37 @@ test('HTTP enrollment issues tokens once, protects hashes, isolates profiles and
   assert.equal((await f.request('/api/v1/profiles', { token: rotated })).data[0].id, a.id);
 });
 
+test('live previews are temporary, scoped by Profile and independent of archives and command leases', async t => {
+  const f = await fixture(t);
+  const a = await f.enroll('A'), b = await f.enroll('B');
+  const tab = { site: 'example.org', title: 'Article', active: true, pinned: false, audible: false };
+  const win = { id: 7, focused: true, minimized: false, total: 2, tabs: [tab] };
+  const report = (p, windows, status = 200) => f.request(`/api/v1/profiles/${p.id}/heartbeat`,
+    { token: p.token, method: 'POST', body: { windows }, status });
+  const list = async (token) => (await f.request('/api/v1/windows', { token })).data;
+  assert.deepEqual(await list(), []);
+  await report(a, [win]);
+  await report(b, [{ ...win, tabs: [] }]);
+  await report({ ...a, token: b.token }, [], 403);
+  await report({ ...a, token: f.controllerToken }, [], 403);
+  await report(a, [win, win], 400);
+  await report(a, [{ ...win, total: 0 }], 400);
+  await report(a, [{ ...win, tabs: [{ ...tab, url: 'https://example.org/private' }] }], 400);
+  await f.request(`/api/v1/profiles/${a.id}/commands/claim`, { token: a.token, method: 'POST', body: { windows: [] }, status: 400 });
+  await f.request(`/api/v1/windows?profileId=${b.id}`, { token: a.token, status: 403 });
+  assert.equal((await list()).length, 2);
+  const mine = await list(a.token);
+  assert.equal(mine.length, 1);
+  assert.equal(mine[0].profileId, a.id);
+  assert.ok(mine[0].updatedAt > 0);
+  assert.deepEqual(mine[0].windows, [win]);
+  assert.equal((await f.request('/api/v1/stats')).data.counts.windows, 0);
+  await report(a, []);
+  assert.deepEqual((await list(a.token))[0].windows, []);
+  await f.request(`/api/v1/profiles/${a.id}/token`, { method: 'POST', body: {} });
+  assert.deepEqual((await list()).map(item => item.profileId), [b.id]);
+});
+
 test('HTTP uppercase UUID enrollment returns a usable canonical profile credential', async t => {
   const f = await fixture(t);
   const upper = 'ABCDEFAB-CDEF-4ABC-8DEF-ABCDEFABCDEF';

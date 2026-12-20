@@ -1,6 +1,6 @@
 import type { BrowserType, Capabilities, ContentStatus, Profile, TabOomClient } from './api';
 
-export type NavRoute = 'overview' | 'pages' | 'batches' | 'profiles' | 'commands' | 'summaries';
+export type NavRoute = 'overview' | 'windows' | 'pages' | 'batches' | 'profiles' | 'commands' | 'summaries';
 
 export interface NavigateOptions {
   query?: string;
@@ -54,7 +54,7 @@ export interface ViewContext {
   toast: ToastApi;
   capabilities: Capabilities | null;
   openConnectionModal: () => void;
-  openCaptureModal: (profileId?: string) => void;
+  openCaptureModal: (profileId?: string, windowId?: number) => void;
   inspectedTarget: TabInspectorTarget | null;
   inspectTab: (target: TabInspectorTarget) => void;
 }

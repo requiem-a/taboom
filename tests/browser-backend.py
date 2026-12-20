@@ -104,7 +104,7 @@ def webtabs(page):
     return page.evaluate("async () => (await chrome.tabs.query({})).filter(t=>t.url?.startsWith('http://127.0.0.1:')).map(t=>({id:t.id,url:t.url,pinned:t.pinned,windowId:t.windowId})).sort((a,b)=>a.id-b.id)")
 
 
-def check_web_capture(context, backend, profile_id, data_dir):
+def check_web_capture(context, backend, profile_id, data_dir, agent, fixture_url):
     """Exercise the real web client against the disposable backend, without forcing a poll."""
     page = context.new_page()
     page.set_default_timeout(8000)
@@ -120,11 +120,49 @@ def check_web_capture(context, backend, profile_id, data_dir):
     page.get_by_text("Live 已连接", exact=True).wait_for()
     page.get_by_role("button", name=re.compile("出现标签数 5 ")).wait_for()
     capture = page.get_by_role("button", name="立刻归档", exact=True)
-    capture.click()
-    page.locator("#capture-profile-select").select_option(value=profile_id)
+    page.get_by_role("button", name="窗口整理").click()
+    profile = page.get_by_role("region", name=re.compile(r"(Chrome|Edge) · ProfileB"))
+    page.get_by_role("region", name=re.compile(r"(Chrome|Edge) · ProfileA")).get_by_text(re.compile("6 个可归档网页")).wait_for()
+    target = agent.evaluate("url => chrome.windows.create({url,focused:false})", fixture_url + "/selected")
+    row = profile.locator(".window-entry").filter(has_text="Fixture /selected")
+    row.locator(".window-toggle").click()
+    row.get_by_role("list").get_by_text("Fixture /selected").wait_for()
+    row.get_by_role("button", name="归档此窗口").click()
+    dialog = page.get_by_role("dialog", name="立刻归档")
+    assert page.locator("#capture-profile-select").input_value() == profile_id
+    selected = dialog.get_by_role("checkbox", name=f"选择窗口 #{target['id']}", exact=True)
+    assert selected.is_checked()
+    submit = dialog.get_by_role("button", name="开始归档")
+    dialog.get_by_role("button", name="全选可归档窗口").click()
+    assert dialog.locator(".window-row input:checked").count() == 2
+    dialog.get_by_role("button", name="清空选择").click()
+    assert submit.is_disabled()
+    selected.check()
+    other = agent.evaluate("url => chrome.windows.create({url,focused:false})", fixture_url + "/later")
+    later = dialog.get_by_role("checkbox", name=f"选择窗口 #{other['id']}", exact=True)
+    later.wait_for()
+    assert not later.is_checked()
+    later.check()
+    agent.evaluate("id => chrome.windows.remove(id)", other["id"])
+    dialog.get_by_text(re.compile("所选窗口已关闭")).wait_for()
+    assert submit.is_disabled()
+    dialog.get_by_role("button", name="移除失效的选择").click()
+    assert selected.is_checked()
+    before = webtabs(agent)
+    # The agent can finish before Playwright reopens the modal. Hold the console's
+    # status reads until we've checked the queued state, without changing responses.
+    reads = []
+    command_reads = backend + "/api/v1/commands**"
+    def hold_reads(route):
+        if route.request.method == "GET":
+            reads.append(route)
+        else:
+            route.continue_()
+    page.route(command_reads, hold_reads)
     with page.expect_response(lambda r: r.url == backend + "/api/v1/commands" and r.request.method == "POST") as submitted:
-        page.get_by_role("button", name="开始归档").click()
+        submit.click()
     assert submitted.value.json()["data"]["payload"]["close"] is False
+    assert submitted.value.json()["data"]["payload"]["windowIds"] == [target["id"]]
     started = time.monotonic()
     command_id = submitted.value.json()["data"]["id"]
     progress = page.get_by_role("region", name="归档动态")
@@ -133,6 +171,9 @@ def check_web_capture(context, backend, profile_id, data_dir):
     page.locator("#capture-profile-select").select_option(value=profile_id)
     assert page.get_by_role("button", name="归档进行中").is_disabled()
     page.get_by_role("button", name="取消", exact=True).click()
+    page.unroute(command_reads, hold_reads)
+    for route in reads:
+        route.continue_()
     page.reload(wait_until="domcontentloaded")
     # The console posts a hint that wakes the extension immediately; without that
     # bridge the command would wait for the next 30-second alarm tick.
@@ -140,12 +181,36 @@ def check_web_capture(context, backend, profile_id, data_dir):
     controller = (data_dir / "controller.token").read_text(encoding="utf-8").strip()
     _, envelope = request(backend, "/api/v1/commands/" + command_id, controller)
     assert envelope["data"]["status"] == "succeeded"
+    batch_id = envelope["data"]["result"]["batchId"]
+    _, archive = request(backend, "/api/v1/batches/" + batch_id, controller)
+    assert [win["id"] for win in archive["data"]["windows"]] == [target["id"]]
+    assert webtabs(agent) == before
+    print("PASS live window discovery, profile isolation, selection changes and single-window archive.")
     elapsed = time.monotonic() - started
     assert elapsed < 12, f"Queued command waited {elapsed:.1f}s for the extension; the dashboard bridge did not wake it"
     page.get_by_role("button", name=re.compile("出现标签数 6 ")).wait_for()
     progress.get_by_role("button", name="查看本次归档").click()
     page.get_by_role("button", name="恢复此窗口", exact=True).wait_for()
     print(f"PASS web: no seeded data, queued progress, duplicate prevention, reload, immediate extension wake-up ({elapsed:.1f}s), automatic counts and batch link.")
+    page.get_by_role("button", name="窗口整理").click()
+    profile.get_by_role("button", name="选择多个窗口").click()
+    dialog.get_by_role("checkbox", name=re.compile("归档确认落盘后")).check()
+    picker = page.locator("#capture-profile-select")
+    picker.select_option(index=0 if picker.locator("option").first.get_attribute("value") != profile_id else 1)
+    assert not dialog.get_by_role("checkbox", name=re.compile("归档确认落盘后")).is_checked()
+    assert selected.count() == 0
+    picker.select_option(value=profile_id)
+    dialog.get_by_text(re.compile("已选 2 / 2 个窗口")).wait_for()
+    with page.expect_response(lambda r: r.url == backend + "/api/v1/commands" and r.request.method == "POST") as multi:
+        submit.click()
+    multi_cmd = multi.value.json()["data"]
+    expected = sorted(set(tab["windowId"] for tab in before))
+    assert multi_cmd["payload"]["windowIds"] == expected
+    result = await_command(backend, controller, multi_cmd, agent)
+    _, archive = request(backend, "/api/v1/batches/" + result["result"]["batchId"], controller)
+    assert sorted(win["id"] for win in archive["data"]["windows"]) == expected
+    assert webtabs(agent) == before
+    print("PASS switching Profiles clears close preferences and multi-window capture preserves both windows.")
 
 
 def stop_process(process):
@@ -285,7 +350,7 @@ def main():
                     browser_name="Microsoft Edge" if "msedge" in executable.name.lower() else "Chrome-compatible Chromium"
                     print(f"No actual user profiles, helper wake calls, or model calls were used. Browser tested: {browser_name}.")
                     if test_web:
-                        check_web_capture(contexts[1], backend, me_b["id"], data_dir)
+                        check_web_capture(contexts[1], backend, me_b["id"], data_dir, b, fixture_url)
                 finally:
                     for context in reversed(contexts):
                         context.close()

@@ -821,6 +821,99 @@ a:hover {
   padding: 16px 18px;
 }
 
+.window-picker {
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm);
+  max-height: 32vh;
+  overflow: auto;
+}
+
+.window-entry + .window-entry {
+  border-top: 1px solid var(--border-subtle);
+}
+
+.window-entry.is-selected {
+  background: var(--blue-50);
+  box-shadow: inset 3px 0 var(--accent-primary);
+}
+
+.window-row,
+.window-toggle,
+.window-tabs li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.window-row {
+  padding: 0 18px;
+}
+
+.window-row input {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--accent-primary);
+}
+
+.window-toggle {
+  flex: 1;
+  min-width: 0;
+  padding: 12px 0;
+  text-align: left;
+  background: none;
+  border: none;
+}
+
+.window-toggle:hover:enabled strong,
+.window-chevron-open {
+  color: var(--blue-700);
+}
+
+.window-chevron-open {
+  transform: rotate(90deg);
+}
+
+.window-label {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+  min-width: 0;
+}
+
+.window-tabs {
+  margin: 0 18px 12px 25px;
+  padding: 0 0 0 16px;
+  border-left: 1px solid var(--tree-line);
+  font-size: 13px;
+}
+
+.window-tabs li {
+  min-height: 34px;
+}
+
+.window-tabs li > :first-child {
+  min-width: 2ch;
+  text-align: right;
+}
+
+.window-tabs li > :last-child {
+  margin-left: auto;
+  max-width: 30%;
+}
+
+.window-tabs svg,
+.window-toggle svg {
+  flex-shrink: 0;
+}
+
+@media (max-width: 560px) {
+  .window-row { padding: 0 10px; }
+  .window-tabs { margin: 0 10px 10px; padding-left: 8px; }
+  .window-tabs li > :last-child { display: none; }
+}
+
 /* ==========================================================================
    KPI 6-Card Grid (Overview)
    ========================================================================== */

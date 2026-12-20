@@ -33,6 +33,20 @@ export interface Profile {
   lastSeenAt: number;
 }
 
+export interface WindowPreview {
+  id: number;
+  focused: boolean;
+  minimized: boolean;
+  total: number;
+  tabs: { site: string; title: string; active: boolean; pinned: boolean; audible: boolean }[];
+}
+
+export interface ProfileWindows {
+  profileId: string;
+  updatedAt: number;
+  windows: WindowPreview[];
+}
+
 export interface ProfileInput {
   id: string;
   name: string;
@@ -361,6 +375,7 @@ export interface TabOomClient {
   getCapabilities(): Promise<Capabilities>;
 
   listProfiles(): Promise<Profile[]>;
+  listWindows(): Promise<ProfileWindows[]>;
   getProfile(id: string): Promise<Profile>;
   registerProfile(input: ProfileInput): Promise<ProfileCreateResponse>;
   updateProfile(id: string, patch: ProfilePatch): Promise<Profile>;

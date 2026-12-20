@@ -20,6 +20,27 @@ function integer(value,name){
   if(!Number.isSafeInteger(value)||value<0)fail(400,'Invalid '+name);
   return value;
 }
+function validateWindows(windows){
+  if(!Array.isArray(windows)||windows.length>1000)fail(400,'Invalid window list');
+  const ids=new Set();
+  let count=0;
+  for(const win of windows){
+    fields(win,['id','focused','minimized','total','tabs']);
+    integer(win.id,'windowId');
+    integer(win.total,'total');
+    if(ids.has(win.id)||typeof win.focused!=='boolean'||typeof win.minimized!=='boolean'
+      ||!Array.isArray(win.tabs)||win.tabs.length>win.total)fail(400,'Invalid window preview');
+    ids.add(win.id);
+    count+=win.tabs.length;
+    if(count>10000)fail(400,'Too many preview tabs');
+    for(const tab of win.tabs){
+      fields(tab,['site','title','active','pinned','audible']);
+      if(typeof tab.site!=='string'||!tab.site||tab.site.length>255||/[\s/?#@]/.test(tab.site)
+        ||typeof tab.title!=='string'||tab.title.length>160
+        ||['active','pinned','audible'].some(key=>typeof tab[key]!=='boolean'))fail(400,'Invalid tab preview');
+    }
+  }
+}
 function queryOnly(url,keys){
   const names=[...url.searchParams.keys()];
   if(names.some(k=>!keys.includes(k)||url.searchParams.getAll(k).length!==1))fail(400,'Invalid query parameters');
@@ -83,6 +104,12 @@ export function createApplication({dbPath,controllerToken,models=[],uiOrigins=[]
     origins=allowedOrigins(uiOrigins);
   } catch(error) { repository.close();throw error; }
   const controllerHash=hashToken(controllerToken);
+  // Live previews are short-lived, separate from the durable archive.
+  const previews=new Map();
+  function forgetPreview(id){
+    clearTimeout(previews.get(id)?.timer);
+    previews.delete(id);
+  }
   let stopping=false,started=false,closed=false;
   const server=http.createServer(async(req,res)=>{
     const requestId=randomUUID();
@@ -152,6 +179,13 @@ export function createApplication({dbPath,controllerToken,models=[],uiOrigins=[]
       if(method==='GET'&&path==='/api/v1/profiles'){
         queryOnly(url,[]);respond(200,auth.role==='controller'?repository.listProfiles():[repository.getProfile(auth.profileId)]);return;
       }
+      if(method==='GET'&&path==='/api/v1/windows'){
+        queryOnly(url,['profileId']);
+        const target=scoped(auth,url);
+        if(target)assertProfileId(target);
+        respond(200,[...previews.values()].map(item=>item.data)
+          .filter(item=>!target||item.profileId===target));return;
+      }
       let match=/^\/api\/v1\/profiles\/([^/]+)(?:\/(token|heartbeat|wake|commands\/claim))?$/.exec(path);
       if(match){
         const [,rawId,action]=match,id=assertProfileId(rawId);authorized(auth,id);
@@ -162,7 +196,7 @@ export function createApplication({dbPath,controllerToken,models=[],uiOrigins=[]
         }
         if(method==='POST'&&action==='token'){
           controller(auth);fields(await readBody(req),[]);const token=newProfileToken(id);
-          repository.setAuthHash(id,hashToken(token));commands.revokeProfile(id);respond(200,{profileId:id,token});return;
+          repository.setAuthHash(id,hashToken(token));commands.revokeProfile(id);forgetPreview(id);respond(200,{profileId:id,token});return;
         }
         if(method==='POST'&&action==='wake'){
           controller(auth);fields(await readBody(req),[]);
@@ -174,7 +208,14 @@ export function createApplication({dbPath,controllerToken,models=[],uiOrigins=[]
         }
         if(method==='POST'&&['heartbeat','commands/claim'].includes(action)){
           if(auth.role!=='profile')fail(403,'A Profile credential is required','PROFILE_CREDENTIAL_REQUIRED');
-          fields(await readBody(req),[]);repository.touchProfile(id);
+          const body=fields(await readBody(req),action==='heartbeat'?['windows']:[]);
+          if(own(body,'windows')){
+            validateWindows(body.windows);
+            forgetPreview(id);
+            const data={profileId:id,updatedAt:Date.now(),windows:body.windows};
+            previews.set(id,{data,timer:setTimeout(()=>forgetPreview(id),90_000).unref()});
+          }
+          repository.touchProfile(id);
           respond(200,action==='heartbeat'?repository.getProfile(id):commands.claim(id));return;
         }
       }
@@ -285,6 +326,7 @@ export function createApplication({dbPath,controllerToken,models=[],uiOrigins=[]
     async close(){
       if(closed)return;closed=true;
       stopping=true;if(started)await new Promise(resolve=>server.close(resolve));
+      for(const id of previews.keys())forgetPreview(id);
       jobs.stop();repository.close();
     }
   };

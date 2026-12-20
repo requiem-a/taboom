@@ -15,6 +15,7 @@ async function harness() {
   const calls = [];
   const stubs = {
     browserName: () => 'Chrome',
+    previewWindows: async () => [],
     initProfile: async () => ({ id: A, name: '工作' }),
     listWindows: async () => { calls.push('list'); return [{ id: 1, tabs: [] }]; },
     capture: async (windows, options) => {
@@ -49,7 +50,7 @@ async function harness() {
   const sourceUrl = new URL('../extension/backend-agent.js', import.meta.url);
   let source = await readFile(sourceUrl, 'utf8');
   source = source.replace("'./backend-client.js'", JSON.stringify(new URL('../extension/backend-client.js', import.meta.url).href))
-    .replace("import { browserName, capture, listWindows, restoreWindows } from './capture.js';", 'const { browserName, capture, listWindows, restoreWindows } = globalThis.__backendAgentTest;')
+    .replace("import { browserName, capture, listWindows, previewWindows, restoreWindows } from './capture.js';", 'const { browserName, capture, listWindows, previewWindows, restoreWindows } = globalThis.__backendAgentTest;')
     .replace("import { initProfile, putBatch } from './store.js';", 'const { initProfile, putBatch, renameProfile } = globalThis.__backendAgentTest;');
   const agent = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}#${sequence++}`);
   return { agent, storage, calls, stubs };
@@ -79,6 +80,21 @@ test('poll without settings is disabled and foreign stored Profile never contact
   assert.equal((await agent.agentStatus()).enabled, false);
   assert.deepEqual(calls, []);
   assert.equal(JSON.stringify(storage.backendAgentLastOutcome).includes(token), false);
+});
+
+test('window reporting checks enrollment and sends a preview without claiming a command', async () => {
+  const { agent, calls, storage } = await harness();
+  await agent.reportWindows();
+  assert.deepEqual(calls, []);
+  await agent.configureAgent({ profileId: A, token });
+  const original = globalThis.fetch;
+  globalThis.fetch = async (url, options) => {
+    assert.deepEqual(JSON.parse(options.body), { windows: [] });
+    return original(url, options);
+  };
+  await agent.reportWindows();
+  assert.deepEqual(calls, [`/api/v1/profiles/${A}/heartbeat`]);
+  assert.equal(storage.backendAgentLastOutcome, undefined);
 });
 
 test('single poll heartbeats then claims, saves safe idle status and never starts timers', async () => {

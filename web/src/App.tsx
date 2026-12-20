@@ -17,6 +17,7 @@ import {
   SlidersHorizontal,
   Sparkles,
   Terminal,
+  PanelsTopLeft,
   X,
 } from 'lucide-react';
 import { createHttpClient } from './api/httpClient';
@@ -24,6 +25,7 @@ import { loadConnectionConfig, saveConnectionConfig } from './api/storage';
 import { ConnectionModal } from './components/ConnectionModal';
 import { CaptureFeedback, isPendingCapture } from './components/CaptureFeedback';
 import { QuickCaptureModal } from './components/QuickCaptureModal';
+import { useOpenWindows } from './api/useOpenWindows';
 import { RightInspectorDock } from './components/TabInspectorDrawer';
 import { ToastViewport, useToast } from './components/Toast';
 import { BrowserIcon, EmptyState, SiteGlyph, StatusBadge } from './components/ui';
@@ -48,6 +50,7 @@ import { OverviewView } from './views/OverviewView';
 import { PagesView } from './views/PagesView';
 import { ProfilesView } from './views/ProfilesView';
 import { SummariesView } from './views/SummariesView';
+import { WindowsView } from './views/WindowsView';
 
 interface NavDef {
   route: NavRoute;
@@ -57,6 +60,7 @@ interface NavDef {
 
 const NAV_ITEMS: NavDef[] = [
   { route: 'overview', label: '总览', icon: Home },
+  { route: 'windows', label: '窗口整理', icon: PanelsTopLeft },
   { route: 'pages', label: '网页库', icon: Folder },
   { route: 'batches', label: '归档批次', icon: Archive },
   { route: 'profiles', label: '浏览器配置', icon: Globe },
@@ -88,6 +92,7 @@ export function App() {
 
   const [connectionModalOpen, setConnectionModalOpen] = useState(!config.token);
   const [captureModalOpen, setCaptureModalOpen] = useState<boolean>(false);
+  const [captureWindowId, setCaptureWindowId] = useState<number>();
   const [captureInitialProfileId, setCaptureInitialProfileId] = useState<string | undefined>(
     undefined
   );
@@ -107,6 +112,7 @@ export function App() {
     () => createHttpClient(config.baseUrl, config.token),
     [config.baseUrl, config.token]
   );
+  const live = useOpenWindows(client, !!config.token && (route === 'windows' || captureModalOpen));
 
   const bumpDataEpoch = useCallback(() => {
     setRefreshDataEpoch((n) => n + 1);
@@ -130,6 +136,12 @@ export function App() {
       toast.error(title, detail);
     }
   }, [client, toast]);
+
+  useEffect(() => {
+    if (live.reports?.some(report => !profiles.some(profile => profile.id === report.profileId))) {
+      void refreshProfiles();
+    }
+  }, [live.reports, profiles, refreshProfiles]);
 
   useEffect(() => {
     if (!config.token) return;
@@ -244,7 +256,8 @@ export function App() {
   }, []);
 
   const openCaptureModal = useCallback(
-    (profileId?: string) => {
+    (profileId?: string, windowId?: number) => {
+      setCaptureWindowId(windowId);
       setCaptureInitialProfileId(profileId ?? (selectedProfileId || undefined));
       setCaptureModalOpen(true);
     },
@@ -817,6 +830,7 @@ export function App() {
         >
           <div className="main-inner">
             {route === 'overview' && <OverviewView ctx={viewContext} />}
+            {route === 'windows' && <WindowsView ctx={viewContext} live={live} />}
             {route === 'pages' && <PagesView ctx={viewContext} />}
             {route === 'batches' && <BatchesView ctx={viewContext} />}
             {route === 'profiles' && <ProfilesView ctx={viewContext} />}
@@ -838,8 +852,9 @@ export function App() {
       {/* Modals & Toasts */}
       {connectionDialog}
 
-      <QuickCaptureModal
-        open={captureModalOpen}
+      {captureModalOpen && <QuickCaptureModal
+        live={live}
+        initialWindowId={captureWindowId}
         onClose={() => setCaptureModalOpen(false)}
         profiles={profiles}
         initialProfileId={captureInitialProfileId}
@@ -849,7 +864,7 @@ export function App() {
           setRecentCommands(previous => [cmd, ...previous.filter(item => item.id !== cmd.id)].slice(0, 20));
           bumpDataEpoch();
         }}
-      />
+      />}
 
       <ToastViewport toasts={toasts} onDismiss={toast.dismiss} />
     </div>

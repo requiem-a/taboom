@@ -22,12 +22,37 @@ export function browserName() {
   return /Edg\//.test(globalThis.navigator?.userAgent || '') ? 'Edge' : 'Chrome';
 }
 
-export async function listWindows() {
+async function normalWindows() {
   const windows = await chrome.windows.getAll({ populate: true, windowTypes: ['normal'] });
-  return windows.filter((win) => win.type === 'normal' && !win.incognito).map((win) => ({
+  return windows.filter((win) => win.type === 'normal' && !win.incognito);
+}
+
+function eligibleTabs(win) {
+  return (win.tabs || []).filter(tab => !tab.incognito && safeUrl(tab.url)).sort((a, b) => a.index - b.index);
+}
+
+export async function listWindows() {
+  return (await normalWindows()).map((win) => ({
     id: win.id, focused: Boolean(win.focused),
-    tabs: (win.tabs || []).filter((tab) => !tab.incognito && safeUrl(tab.url)).sort((a, b) => a.index - b.index).map(tabRecord)
+    tabs: eligibleTabs(win).map(tabRecord)
   })).filter((win) => win.tabs.length);
+}
+
+// Only the live picker needs empty windows. Never send archive records for preview.
+export async function previewWindows() {
+  return (await normalWindows()).map(win => ({
+    id: win.id, focused: Boolean(win.focused), minimized: win.state === 'minimized',
+    total: (win.tabs || []).filter(tab => !tab.incognito).length,
+    tabs: eligibleTabs(win).map(tab => {
+      const site = new URL(tab.url).hostname;
+      const title = tab.title?.trim();
+      const label = !title || tab.url.includes(title) || /^https?:\/\//i.test(title) ? site : title;
+      return {
+        site: site.slice(0, 255), title: label.slice(0, 160),
+        active: Boolean(tab.active), pinned: Boolean(tab.pinned), audible: Boolean(tab.audible)
+      };
+    })
+  }));
 }
 
 async function getTab(id) {

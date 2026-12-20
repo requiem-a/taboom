@@ -8,9 +8,9 @@ if (DASHBOARD_ORIGINS.has(location.origin)) {
   window.addEventListener('message', event => {
     if (event.source !== window || event.origin !== location.origin) return;
     const message = event.data;
-    if (!message || message.target !== 'taboom.dashboard' || message.type !== 'poll-now') return;
+    if (!message || message.target !== 'taboom.dashboard' || !['poll-now', 'windows-now'].includes(message.type)) return;
     try {
-      const sent = chrome.runtime.sendMessage({ target: 'taboom.dashboard', action: 'poll-now' });
+      const sent = chrome.runtime.sendMessage({ target: 'taboom.dashboard', action: message.type });
       if (sent && typeof sent.catch === 'function') sent.catch(() => {});
     } catch {
       // The worker may be restarting; the alarm still handles the command.

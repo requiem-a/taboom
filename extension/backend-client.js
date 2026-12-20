@@ -63,7 +63,9 @@ export class BackendClient {
     return envelope.data;
   }
 
-  heartbeat() { return this.request(`/profiles/${this.profileId}/heartbeat`, { method: 'POST', body: {} }); }
+  heartbeat(windows) {
+    return this.request(`/profiles/${this.profileId}/heartbeat`, { method: 'POST', body: windows === undefined ? {} : { windows } });
+  }
 
   async uploadBatch(batch) {
     if (!plain(batch) || batch.profileId !== this.profileId || typeof batch.id !== 'string' || !UUID.test(batch.id)) fail('归档来源与当前 Profile 不匹配');

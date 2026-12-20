@@ -1,4 +1,4 @@
-import {agentStatus,clearAgent,connectAgent,enrollAgent,pollOnce} from './backend-agent.js';
+import {agentStatus,clearAgent,connectAgent,enrollAgent,pollOnce,reportWindows} from './backend-agent.js';
 import {openDashboard} from './dashboard.js';
 
 const ALARM='tabloom-backend';
@@ -12,17 +12,42 @@ function fromDashboard(sender){
   if(sender?.id!==chrome.runtime.id||!sender.tab)return false;
   try{return DASHBOARD_ORIGINS.has(new URL(sender.tab.pendingUrl||sender.tab.url||'').origin);}catch{return false;}
 }
-chrome.alarms.onAlarm.addListener(alarm=>{if(alarm.name===ALARM)poll();});
+// Coalesce bursts (including restore) and serialize reports so an older one
+// can never replace the newest window list.
+let scheduled = false, reporting = false, dirty = false;
+function scheduleWindows() {
+  dirty = true;
+  if (scheduled || reporting) return;
+  scheduled = true;
+  setTimeout(async () => {
+    scheduled = false;
+    reporting = true;
+    dirty = false;
+    try { await reportWindows(); } catch { /* Next event or alarm retries. */ }
+    reporting = false;
+    if (dirty) scheduleWindows();
+  }, 400);
+}
+for (const event of [
+  chrome.windows.onCreated, chrome.windows.onRemoved, chrome.windows.onFocusChanged, chrome.windows.onBoundsChanged,
+  chrome.tabs.onCreated, chrome.tabs.onRemoved, chrome.tabs.onMoved, chrome.tabs.onActivated,
+  chrome.tabs.onAttached, chrome.tabs.onDetached, chrome.tabs.onReplaced
+]) event.addListener(scheduleWindows);
+chrome.tabs.onUpdated.addListener((_, change) => {
+  if (['url', 'title', 'pinned', 'audible'].some(key => key in change)) scheduleWindows();
+});
+chrome.alarms.onAlarm.addListener(alarm=>{if(alarm.name===ALARM){poll();scheduleWindows();}});
 // The console reports a freshly queued command; poll at once instead of waiting for the alarm.
 chrome.runtime.onMessage.addListener((message,sender)=>{
-  if(message?.target!=='taboom.dashboard'||message.action!=='poll-now')return;
+  if(message?.target!=='taboom.dashboard')return;
   if(!fromDashboard(sender))return;
-  poll();
+  if(message.action==='poll-now')poll();
+  if(message.action==='windows-now')scheduleWindows();
 });
-chrome.runtime.onStartup.addListener(()=>reconcileAgent().then(poll).catch(()=>{}));
-chrome.runtime.onInstalled.addListener(()=>reconcileAgent().catch(()=>{}));
+chrome.runtime.onStartup.addListener(()=>{scheduleWindows();reconcileAgent().then(poll).catch(()=>{});});
+chrome.runtime.onInstalled.addListener(()=>{scheduleWindows();reconcileAgent().catch(()=>{});});
 chrome.storage.onChanged.addListener((changes,area)=>{
-  if(area==='local'&&changes.backendAgent)reconcileAgent().then(poll).catch(()=>{});
+  if(area==='local'&&changes.backendAgent){scheduleWindows();reconcileAgent().then(poll).catch(()=>{});}
 });
 chrome.runtime.onMessage.addListener((message,sender,respond)=>{
   if(message?.target!=='tabloom.backend')return;

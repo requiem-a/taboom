@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { browserName, capture, listWindows, restoreWindows } from '../extension/capture.js';
+import { browserName, capture, listWindows, previewWindows, restoreWindows } from '../extension/capture.js';
 import { extractPage } from '../extension/extractor.js';
 
 const makeTab = (id, changes = {}) => ({ id, windowId: 1, index: id - 1, url: `https://example.com/${id}`, title: `Page ${id}`, active: id === 1, pinned: false, audible: false, discarded: false, ...changes });
@@ -55,6 +55,30 @@ test('listWindows includes only normal, non-private web pages in tab order', asy
   assert.deepEqual(windows[0].tabs.map((tab) => tab.id), [1, 2]);
   assert.equal(windows[0].focused, true);
   assert.ok(['Chrome', 'Edge'].includes(browserName()));
+});
+
+test('window previews preserve empty normal windows, tab order and safe metadata only', async () => {
+  const state = install();
+  const url = 'https://example.com/private?secret=123';
+  chrome.windows.getAll = async () => [
+    { id: 7, type: 'normal', state: 'minimized', tabs: [
+      makeTab(2, { url, title: url, pinned: true, audible: true }),
+      makeTab(1, { title: 'Article', text: 'private' }),
+      makeTab(3, { incognito: true }), makeTab(4, { url: 'chrome://settings' })
+    ] },
+    { id: 8, type: 'normal', focused: true, tabs: [makeTab(5, { url: 'http://localhost:5173/' })] },
+    { id: 9, type: 'normal', incognito: true, tabs: [makeTab(6)] },
+    { id: 10, type: 'popup', tabs: [makeTab(7)] }
+  ];
+  assert.deepEqual(await previewWindows(), [
+    { id: 7, focused: false, minimized: true, total: 3, tabs: [
+      { site: 'example.com', title: 'Article', active: true, pinned: false, audible: false },
+      { site: 'example.com', title: 'example.com', active: false, pinned: true, audible: true }
+    ] },
+    { id: 8, focused: true, minimized: false, total: 1, tabs: [] }
+  ]);
+  assert.deepEqual(state.inspected, []);
+  assert.deepEqual((await listWindows()).map(w => w.id), [7]);
 });
 
 test('the console is never captured or closed in a managed profile', async () => {

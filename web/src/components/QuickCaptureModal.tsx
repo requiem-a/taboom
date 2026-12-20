@@ -1,6 +1,8 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { AlertTriangle, Archive, Loader2, ShieldCheck } from 'lucide-react';
 import { makeIdempotencyKey } from '../api/idempotency';
+import type { LiveWindows } from '../api/useOpenWindows';
+import { RefreshWindows, WindowList } from './WindowList';
 import type { CapturePayload, Command, Profile, TabOomClient } from '../types/api';
 import { humanizeApiError } from '../utils/format';
 import { BrowserIcon, Modal, PresenceBadge } from './ui';
@@ -14,19 +16,19 @@ function parseWindowIds(
     .split(/[,\s，、]+/)
     .map((s) => s.trim())
     .filter(Boolean);
-  if (parts.length === 0) return { valid: true };
+  if (parts.length === 0) return { valid: false, message: '请输入有效窗口 ID。' };
 
   const seen = new Set<number>();
   const ids: number[] = [];
   for (const part of parts) {
-    if (!/^[1-9]\d*$/.test(part)) {
+    if (!/^\d+$/.test(part)) {
       return {
         valid: false,
-        message: `窗口 ID “${part}” 无效：请输入逗号分隔的正整数（例如 21, 24）。`,
+        message: `窗口 ID “${part}” 无效，请输入逗号分隔的数字（例如 21, 24）。`,
       };
     }
     const num = Number(part);
-    if (!Number.isSafeInteger(num) || num <= 0) {
+    if (!Number.isSafeInteger(num)) {
       return { valid: false, message: `窗口 ID “${part}” 超出有效范围。` };
     }
     if (!seen.has(num)) {
@@ -38,7 +40,8 @@ function parseWindowIds(
 }
 
 export function QuickCaptureModal({
-  open,
+  live,
+  initialWindowId,
   onClose,
   profiles,
   initialProfileId,
@@ -46,7 +49,8 @@ export function QuickCaptureModal({
   pending,
   onDispatched,
 }: {
-  open: boolean;
+  live: LiveWindows;
+  initialWindowId?: number;
   onClose: () => void;
   profiles: Profile[];
   initialProfileId?: string;
@@ -54,38 +58,40 @@ export function QuickCaptureModal({
   pending: Command[];
   onDispatched: (command: Command) => void;
 }) {
-  const [profileId, setProfileId] = useState('');
+  const [targetId, setTargetId] = useState(initialProfileId ?? profiles[0]?.id);
+  const profileId = targetId ?? profiles[0]?.id ?? '';
+  const [selected, setSelected] = useState<number[] | null>(initialWindowId === undefined ? null : [initialWindowId]);
+  const [manual, setManual] = useState(false);
   const [readText, setReadText] = useState(true);
   const [closeTabs, setCloseTabs] = useState(false);
   const [windowIdsText, setWindowIdsText] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  useEffect(() => {
-    if (!open) return;
-    const defaultId =
-      initialProfileId && profiles.some((p) => p.id === initialProfileId)
-        ? initialProfileId
-        : profiles[0]?.id ?? '';
-    setProfileId(defaultId);
-    setReadText(true);
-    setCloseTabs(false);
-    setWindowIdsText('');
-    setError(null);
-  }, [open, initialProfileId, profiles]);
-
   const selectedProfile = profiles.find((p) => p.id === profileId) ?? null;
   const alreadyQueued = pending.some(cmd => cmd.profileId === profileId);
+  const report = live.reports?.find(item => item.profileId === profileId);
+  const eligible = report?.windows.filter(win => win.tabs.length) ?? [];
+  const chosen = eligible.filter(win => selected?.includes(win.id));
+  const tabCount = chosen.reduce((n, win) => n + win.tabs.length, 0);
+  const missing = !!selected && chosen.length !== selected.length;
+  const tooMany = chosen.length > 100 || tabCount > 2000;
+  const blocked = !manual && (!report || live.error || !chosen.length || missing || tooMany);
+
+  // Freeze the initial selection. Subsequent reports must never add windows to a pending capture.
+  useEffect(() => {
+    if (report && selected === null) setSelected(report.windows.filter(win => win.tabs.length).map(win => win.id));
+  }, [report, selected]);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    if (busy || alreadyQueued) return;
+    if (busy || alreadyQueued || blocked) return;
     if (!selectedProfile) {
       setError('请先选择一个已登记的浏览器 Profile。');
       return;
     }
 
-    const parsed = parseWindowIds(windowIdsText);
+    const parsed = manual ? parseWindowIds(windowIdsText) : { valid: true as const, ids: selected };
     if (!parsed.valid) {
       setError(parsed.message);
       return;
@@ -120,7 +126,8 @@ export function QuickCaptureModal({
 
   return (
     <Modal
-      open={open}
+      open
+      size="lg"
       onClose={busy ? () => undefined : onClose}
       title="立刻归档"
       subtitle="选择要保存的浏览器资料和窗口。扩展在线时通常几秒内开始执行。"
@@ -133,7 +140,7 @@ export function QuickCaptureModal({
             type="submit"
             form="quick-capture-form"
             className="btn btn-primary"
-            disabled={busy || !selectedProfile || alreadyQueued}
+            disabled={busy || !selectedProfile || alreadyQueued || blocked}
           >
             {busy ? <Loader2 size={14} className="spin" /> : <Archive size={14} />}
             <span>{busy ? '正在提交…' : alreadyQueued ? '归档进行中' : closeTabs ? '归档并关闭普通标签' : '开始归档'}</span>
@@ -166,7 +173,15 @@ export function QuickCaptureModal({
               id="capture-profile-select"
               className="select"
               value={profileId}
-              onChange={(e) => setProfileId(e.target.value)}
+              onChange={(e) => {
+                if (e.target.value === profileId) return;
+                setTargetId(e.target.value);
+                setSelected(null);
+                setManual(false);
+                setWindowIdsText('');
+                setCloseTabs(false);
+                setError(null);
+              }}
               disabled={busy}
             >
               {profiles.map((p) => (
@@ -181,6 +196,59 @@ export function QuickCaptureModal({
                 <span className="mono">{selectedProfile.id}</span>
               </div>
             ) : null}
+          </div>
+
+          <div className="field">
+            <div className="row-between row-wrap">
+              <strong>按窗口整理</strong>
+              <div className="row">
+                <button type="button" className="btn btn-ghost btn-xs" disabled={busy}
+                  onClick={() => {
+                    setManual(!manual);
+                    setError(null);
+                    setCloseTabs(false);
+                  }}>{manual ? '返回窗口列表' : '手动输入 ID'}</button>
+                <RefreshWindows live={live} />
+              </div>
+            </div>
+            {manual ? (
+              <label className="field">
+                <span className="field-hint">留空将处理执行时该配置的全部普通窗口，包括后来新开的窗口。</span>
+                <input id="capture-window-ids" type="text" className="input input-mono" value={windowIdsText}
+                  onChange={e => setWindowIdsText(e.target.value)} placeholder="例如 21, 24" disabled={busy} />
+              </label>
+            ) : live.error ? (
+              <p role="alert">读取窗口失败，请检查本机服务版本和连接。</p>
+            ) : report ? (
+              <>
+                <div className="row-between row-wrap">
+                  <span className="text-xs text-secondary" aria-live="polite">
+                    已选 {chosen.length} / {report.windows.length} 个窗口 · 约 {tabCount} 个网页
+                  </span>
+                  <div className="row">
+                    <button type="button" className="btn btn-ghost btn-xs" disabled={busy || !eligible.length}
+                      onClick={() => setSelected(eligible.map(win => win.id))}>全选可归档窗口</button>
+                    <button type="button" className="btn btn-ghost btn-xs" disabled={busy || !selected?.length}
+                      onClick={() => setSelected([])}>清空选择</button>
+                  </div>
+                </div>
+                <div className="window-picker">
+                  <WindowList key={profileId} windows={report.windows} selected={selected ?? []} onChange={setSelected} disabled={busy} />
+                </div>
+                {missing && (
+                  <div role="alert" className="callout callout-amber row-wrap">
+                    所选窗口已关闭或没有可归档网页。
+                    <button type="button" className="btn btn-secondary btn-xs" disabled={busy}
+                      onClick={() => setSelected(chosen.map(win => win.id))}>移除失效的选择</button>
+                  </div>
+                )}
+                {tooMany && <p role="alert">单批最多归档 100 个窗口和 2,000 个标签，请分批选择。</p>}
+              </>
+            ) : (
+              <p className="text-secondary">{live.reports
+                ? '尚未收到窗口列表。请确认扩展已更新并连接，等待约 30 秒，或手动输入 ID。'
+                : '正在读取窗口…'}</p>
+            )}
           </div>
 
           <label className="checkbox-row">
@@ -213,27 +281,11 @@ export function QuickCaptureModal({
             </div>
           </label>
 
-          <div className="field">
-            <label className="field-label" htmlFor="capture-window-ids">
-              <span>限定窗口 ID（可选）</span>
-              <span className="field-hint">留空表示抓取该 Profile 所有普通窗口</span>
-            </label>
-            <input
-              id="capture-window-ids"
-              type="text"
-              className="input input-mono"
-              value={windowIdsText}
-              onChange={(e) => setWindowIdsText(e.target.value)}
-              placeholder="例如 21, 24（留空处理全部窗口）"
-              disabled={busy}
-            />
-          </div>
-
           <div className={`callout ${alreadyQueued || closeTabs ? 'callout-amber' : 'callout-info'}`}>
             <ShieldCheck size={15} style={{ flexShrink: 0, marginTop: 2 }} />
             <div>
               {alreadyQueued ? '该浏览器已有归档任务，请等待完成或到命令中心查看进度。'
-                : closeTabs ? '保存后会尝试关闭所选范围内的普通标签，请先保存草稿。窗口 ID 留空时会处理全部普通窗口。'
+                : closeTabs ? '会尝试关闭执行时所选窗口内的普通标签，包括新开的网页，请先保存草稿。'
                 : '只保存，不关闭标签。提交后可在页面顶部查看进度和归档结果。'}
             </div>
           </div>

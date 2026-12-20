@@ -64,13 +64,16 @@ test('CLI serves health/schema, protects its token, locks the data directory and
     assert.equal((await (await fetch(origin+'/health')).json()).data.status,'ok');
     const schema=await (await fetch(origin+'/openapi.json')).json();
     const verbs=new Set(['get','put','post','delete','options','head','patch','trace']);
-    assert.equal(Object.values(schema.paths).reduce((sum,path)=>sum+Object.keys(path).filter(key=>verbs.has(key)).length,0),33);
+    assert.equal(Object.values(schema.paths).reduce((sum,path)=>sum+Object.keys(path).filter(key=>verbs.has(key)).length,0),34);
+    assert.ok(schema.paths['/api/v1/windows'].get);
     const token=(await readFile(path.join(directory,'controller.token'),'utf8')).trim();
     assert.match(token,/^tc_[A-Za-z0-9_-]{43}$/);
     assert.ok(!process.output.includes(token),'startup never logs bearer token');
     const input={id:randomUUID(),name:'CLI 测试资料',browser:'Chrome',directory:'Profile 2'};
     const registered=await api(origin,token,'/api/v1/profiles','POST',input);
     assert.equal(registered.profile.id,input.id);
+    await api(origin,registered.token,`/api/v1/profiles/${input.id}/heartbeat`,'POST',{windows:[]});
+    assert.equal((await api(origin,token,'/api/v1/windows')).length,1);
     const batch={id:randomUUID(),profileId:input.id,createdAt:Date.now(),windows:[{id:1,tabs:[{id:2,url:'https://example.com/',title:'持久记录',text:'重启后保留的中文正文'}]}]};
     assert.equal((await api(origin,token,'/api/v1/batches','POST',batch)).persisted,true);
     const secondPort=await freePort();
@@ -82,6 +85,7 @@ test('CLI serves health/schema, protects its token, locks the data directory and
     process=launch(['start','--data-dir',directory,'--port',String(port)]);children.push(process);
     await waitReady(process,port);
     assert.equal((await readFile(path.join(directory,'controller.token'),'utf8')).trim(),token);
+    assert.deepEqual(await api(origin,token,'/api/v1/windows'),[],'live previews do not persist across restarts');
     assert.equal((await api(origin,token,`/api/v1/batches/${batch.id}?includeText=true`)).windows[0].tabs[0].text,'重启后保留的中文正文');
     assert.ok(!process.output.includes(token));
   } finally {

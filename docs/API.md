@@ -232,7 +232,8 @@ HTTP 201 的 `data` 包含 `{ batch, persisted: true }`。这个确认在同一�
 | `GET /api/v1/profiles/{id}` | 控制端或自身 | Profile 元数据 |
 | `PATCH /api/v1/profiles/{id}` | 控制端或自身 | 修改 name、directory |
 | `POST /api/v1/profiles/{id}/token` | 控制端 | 轮换 Profile 令牌 |
-| `POST /api/v1/profiles/{id}/heartbeat` | 自身 Profile | 上报在线时间 |
+| `POST /api/v1/profiles/{id}/heartbeat` | 自身 Profile | 上报在线时间，可附带最新窗口列表 |
+| `GET /api/v1/windows` | 控制端或自身 | 按可选的 `profileId` 查看最近上报的普通窗口 |
 | `POST /api/v1/profiles/{id}/wake` | 控制端 | 明确请求启动原 Profile 的扩展面板 |
 | `POST /api/v1/profiles/{id}/commands/claim` | 自身 Profile | 领取一个命令，没有时返回 null |
 | `POST /api/v1/batches` | 控制端或自身 | 原子写入不可变批次 |
@@ -259,6 +260,10 @@ HTTP 201 的 `data` 包含 `{ batch, persisted: true }`。这个确认在同一�
 | `POST /api/v1/commands/{id}/cancel` | 控制端 | 取消尚未开始的命令 |
 
 ### 查询和响应
+
+`GET /api/v1/windows` 的 `data` 是按 Profile 分开的 `{ profileId, updatedAt, windows }` 数组。`updatedAt` 为本机服务接收时间（毫秒）。没有对应条目表示未收到有效预览，`windows: []` 表示扩展确认没有普通窗口。列表只放在内存中，90 秒未更新、轮换令牌或重启服务都会清除。
+
+扩展在窗口或标签变化时合并上报，并每 30 秒补发。心跳体 `{}` 只更新在线时间，`{ windows: [...] }` 替换该 Profile 的完整预览。最多 1,000 个普通窗口和共 10,000 个可归档标签。窗口含 `id, focused, minimized, total, tabs`，`total` 含内部页等不可归档标签。`tabs` 按原顺序只列出可归档网页的 `site, title, active, pinned, audible`，标题最多 160 个字符。预览不包含正文和网址字段，不创建归档。执行归档命令前扩展会重新检查目标窗口。
 
 `batches` 支持 `profileId`、`limit`、`cursor`。`pages` 另支持 `query` 和 `site`。`stats` 支持 `profileId`。`sites`、`commands`、`summary-jobs` 支持 `profileId`、`limit`，其中后两项是有限列表，没有游标。`limit` 默认 50，允许 1 到 200。
 

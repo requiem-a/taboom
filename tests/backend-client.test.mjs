@@ -128,6 +128,19 @@ test('capture fresh windows uses durable server commit then local commit before 
   assert.equal(result.status, 'succeeded');
 });
 
+test('a disappeared selected window stops capture without broadening the scope', async () => {
+  const { client, calls } = clientMock();
+  const result = await executeCommand(client, command({
+    type: 'capture', payload: { close: true, readText: false, windowIds: [5, 6] }
+  }), {
+    listWindows: async () => [{ id: 5, tabs: [{ id: 1 }] }, { id: 7, tabs: [{ id: 2 }] }],
+    capture: () => assert.fail('Must not capture a partial selection')
+  });
+  assert.equal(result.status, 'failed');
+  assert.match(result.error, /窗口已不存在/);
+  assert.deepEqual(calls, ['start', 'complete']);
+});
+
 test('upload mismatch or local save failure prevents capture closing', async () => {
   for (const mode of ['upload', 'local']) {
     const { client } = clientMock();

@@ -16,6 +16,32 @@ export type ErrorEnvelope = {
 
 export type Empty = Record<string, never>;
 
+export type TabPreview = {
+  "site": string;
+  "title": string;
+  "active": boolean;
+  "pinned": boolean;
+  "audible": boolean;
+};
+
+export type WindowPreview = {
+  "id": number;
+  "focused": boolean;
+  "minimized": boolean;
+  "total": number;
+  "tabs": Array<TabPreview>;
+};
+
+export type ProfileHeartbeat = {
+  "windows"?: Array<WindowPreview>;
+};
+
+export type ProfileWindows = {
+  "profileId": string;
+  "updatedAt": number;
+  "windows": Array<WindowPreview>;
+};
+
 export type Profile = {
   "id": string;
   "name": string;

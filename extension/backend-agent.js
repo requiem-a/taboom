@@ -1,5 +1,5 @@
 import { BackendClient, executeCommand } from './backend-client.js';
-import { browserName, capture, listWindows, restoreWindows } from './capture.js';
+import { browserName, capture, listWindows, previewWindows, restoreWindows } from './capture.js';
 import { initProfile, putBatch } from './store.js';
 
 const CONFIG = 'backendAgent';
@@ -169,6 +169,14 @@ export async function agentStatus() {
     profileId = client.profileId;
   } catch { /* Invalid or foreign config must never be reported as enabled. */ }
   return { enabled, ...(enabled ? { baseUrl, profileId } : {}), lastOutcome: safeOutcome(stored[OUTCOME]) };
+}
+
+// Window changes must not claim queued commands or delay the command lock.
+export async function reportWindows() {
+  const config = (await chrome.storage.local.get(CONFIG))[CONFIG];
+  if (!config) return;
+  await currentProfile(config);
+  await clientFor(config).heartbeat(await previewWindows());
 }
 
 /** Explicit single poll. The background chooses when to call it. No timers or network run at import. */

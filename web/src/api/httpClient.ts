@@ -15,6 +15,7 @@ import {
   type ProfileCreateResponse,
   type ProfileInput,
   type ProfilePatch,
+  type ProfileWindows,
   type SiteListResponse,
   type Stats,
   type SuccessEnvelope,
@@ -184,6 +185,10 @@ export class HttpTabOomClient implements TabOomClient {
 
   listProfiles(): Promise<Profile[]> {
     return this.request<Profile[]>('/api/v1/profiles');
+  }
+
+  listWindows(): Promise<ProfileWindows[]> {
+    return this.request<ProfileWindows[]>('/api/v1/windows');
   }
 
   getProfile(id: string): Promise<Profile> {

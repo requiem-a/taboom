@@ -6,9 +6,9 @@
  * in about a second instead of after the next alarm. Without the extension the
  * message is ignored; the alarm remains the fallback.
  */
-export function requestExtensionPoll(): void {
+export function requestExtensionPoll(type: 'poll-now' | 'windows-now' = 'poll-now'): void {
   try {
-    window.postMessage({ target: 'taboom.dashboard', type: 'poll-now' }, window.location.origin);
+    window.postMessage({ target: 'taboom.dashboard', type }, window.location.origin);
   } catch {
     // A missing bridge is not an error: the scheduled poll still picks it up.
   }
