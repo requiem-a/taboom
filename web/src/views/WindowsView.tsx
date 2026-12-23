@@ -3,6 +3,8 @@ import { RefreshWindows, WindowList } from '../components/WindowList';
 import { BrowserIcon } from '../components/ui';
 import type { ViewProps } from '../types/views';
 import { formatRelativeTime } from '../utils/format';
+import { openDuplicateReview } from '../api/extensionBridge';
+import { CopyCheck } from 'lucide-react';
 
 export function WindowsView({ ctx, live }: ViewProps & { live: LiveWindows }) {
   const profiles = ctx.profiles.filter(p => !ctx.selectedProfileId || p.id === ctx.selectedProfileId);
@@ -37,8 +39,16 @@ export function WindowsView({ ctx, live }: ViewProps & { live: LiveWindows }) {
                   </p>}
                 </div>
               </div>
-              <button className="btn btn-primary btn-sm" disabled={!count || live.error}
-                onClick={() => ctx.openCaptureModal(profile.id)}>选择多个窗口</button>
+              <div className="row-wrap">
+                <button className="btn btn-secondary btn-sm" onClick={async () => {
+                  if (!await openDuplicateReview(profile.id)) {
+                    ctx.toast.warning('请在目标个人资料中打开整理页',
+                      '在该浏览器的 TabOOM 扩展选项中点击「整理重复标签」。更新扩展后请重新加载扩展并刷新控制台。');
+                  }
+                }}><CopyCheck size={15} />整理重复标签</button>
+                <button className="btn btn-primary btn-sm" disabled={!count || live.error}
+                  onClick={() => ctx.openCaptureModal(profile.id)}>选择多个窗口</button>
+              </div>
             </div>
             {report ? (
               <WindowList windows={report.windows} disabled={live.error} onCapture={id => ctx.openCaptureModal(profile.id, id)} />

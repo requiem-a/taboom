@@ -38,9 +38,19 @@ chrome.tabs.onUpdated.addListener((_, change) => {
 });
 chrome.alarms.onAlarm.addListener(alarm=>{if(alarm.name===ALARM){poll();scheduleWindows();}});
 // The console reports a freshly queued command; poll at once instead of waiting for the alarm.
-chrome.runtime.onMessage.addListener((message,sender)=>{
+chrome.runtime.onMessage.addListener((message,sender,respond)=>{
   if(message?.target!=='taboom.dashboard')return;
   if(!fromDashboard(sender))return;
+  if(message.action==='open-duplicates'){
+    // Web pages can open the review UI for this Profile only. No tab data,
+    // selection, or instruction to close a tab crosses the dashboard bridge.
+    agentStatus().then(async status=>{
+      if(!status.enabled || status.profileId!==message.profileId)return false;
+      await chrome.tabs.create({url:chrome.runtime.getURL('duplicates.html')});
+      return true;
+    }).then(respond,()=>respond(false));
+    return true;
+  }
   if(message.action==='poll-now')poll();
   if(message.action==='windows-now')scheduleWindows();
 });

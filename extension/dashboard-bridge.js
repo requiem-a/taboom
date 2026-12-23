@@ -8,6 +8,13 @@ if (DASHBOARD_ORIGINS.has(location.origin)) {
   window.addEventListener('message', event => {
     if (event.source !== window || event.origin !== location.origin) return;
     const message = event.data;
+    if (message?.target === 'taboom.dashboard' && message.type === 'open-duplicates'
+        && typeof message.profileId === 'string' && typeof message.requestId === 'string') {
+      chrome.runtime.sendMessage({ target: message.target, action: message.type, profileId: message.profileId })
+        .then(opened => window.postMessage({ target: 'taboom.duplicates', requestId: message.requestId, opened: opened === true }, location.origin))
+        .catch(() => {});
+      return;
+    }
     if (!message || message.target !== 'taboom.dashboard' || !['poll-now', 'windows-now'].includes(message.type)) return;
     try {
       const sent = chrome.runtime.sendMessage({ target: 'taboom.dashboard', action: message.type });

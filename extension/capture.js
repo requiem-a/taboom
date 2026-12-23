@@ -22,12 +22,12 @@ export function browserName() {
   return /Edg\//.test(globalThis.navigator?.userAgent || '') ? 'Edge' : 'Chrome';
 }
 
-async function normalWindows() {
+export async function normalWindows() {
   const windows = await chrome.windows.getAll({ populate: true, windowTypes: ['normal'] });
   return windows.filter((win) => win.type === 'normal' && !win.incognito);
 }
 
-function eligibleTabs(win) {
+export function eligibleTabs(win) {
   return (win.tabs || []).filter(tab => !tab.incognito && safeUrl(tab.url)).sort((a, b) => a.index - b.index);
 }
 
@@ -55,11 +55,11 @@ export async function previewWindows() {
   }));
 }
 
-async function getTab(id) {
+export async function getTab(id) {
   try { return await chrome.tabs.get(id); } catch { return null; }
 }
 
-async function inspect(tab, readText, documentId) {
+export async function inspect(tab, readText, documentId) {
   let timer;
   try {
     const target = documentId ? { tabId: tab.id, documentIds: [documentId] } : { tabId: tab.id, frameIds: [0] };
@@ -75,7 +75,7 @@ async function inspect(tab, readText, documentId) {
   finally { clearTimeout(timer); }
 }
 
-async function mapLimit(items, run) {
+export async function mapLimit(items, run) {
   let next = 0;
   const results = new Array(items.length);
   await Promise.all(Array.from({ length: Math.min(CONCURRENCY, items.length) }, async () => {
@@ -86,6 +86,8 @@ async function mapLimit(items, run) {
   }));
   return results;
 }
+
+export { sameTab, tabRecord };
 
 /** Re-checks one captured tab right before closing it. Returns the tab or null when it must stay open. */
 async function closableTab({ original, record, documentId, documentKey }) {

@@ -179,6 +179,22 @@ export async function reportWindows() {
   await clientFor(config).heartbeat(await previewWindows());
 }
 
+// Run from the extension review page under the same Web Lock as capture/restore.
+// A configured service must confirm persistence. Never silently switch to local storage.
+export function withDuplicateArchive(profileId, work) {
+  return exclusive(async () => {
+    await currentProfile({ profileId });
+    const config = (await chrome.storage.local.get(CONFIG))[CONFIG];
+    if (config && config.profileId !== profileId) throw new Error('个人资料已更改，请重新扫描。');
+    const client = config && clientFor(config);
+    return work(async batch => {
+      batch.profileId = profileId;
+      if (client) await client.uploadBatch(batch);
+      if (!await putBatch(batch)) throw new Error('扩展未确认保存，已停止整理。');
+    }, Boolean(client));
+  });
+}
+
 /** Explicit single poll. The background chooses when to call it. No timers or network run at import. */
 export async function pollOnce() {
   return exclusive(async () => {

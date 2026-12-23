@@ -53,6 +53,7 @@ class FixtureHandler(BaseHTTPRequestHandler):
         content = f'<!doctype html><meta charset="utf-8"><title>Fixture {self.path}</title><main><h1>测试文章</h1><p>{article}</p></main>{draft}'.encode()
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Length", str(len(content)))
         self.end_headers()
         self.wfile.write(content)
@@ -110,7 +111,12 @@ def check_web_capture(context, backend, profile_id, data_dir, agent, fixture_url
     page.set_default_timeout(8000)
     page.route("https://**/*", lambda route: route.abort())
     page.goto("http://localhost:5173/", wait_until="domcontentloaded")
-    page.get_by_role("dialog", name="连接本机后端").wait_for()
+    connection = page.get_by_role("dialog", name="连接本机后端")
+    manual = page.get_by_role("button", name="手动连接")
+    connection.or_(manual).wait_for()
+    if manual.is_visible():
+        manual.click()
+    connection.wait_for()
     assert "Demo" not in page.locator("body").inner_text()
     page.locator("#taboom-base-url").fill(backend)
     with page.expect_file_chooser() as chooser:
@@ -123,6 +129,12 @@ def check_web_capture(context, backend, profile_id, data_dir, agent, fixture_url
     page.get_by_role("button", name="窗口整理").click()
     profile = page.get_by_role("region", name=re.compile(r"(Chrome|Edge) · ProfileB"))
     page.get_by_role("region", name=re.compile(r"(Chrome|Edge) · ProfileA")).get_by_text(re.compile("6 个可归档网页")).wait_for()
+    with context.expect_page(timeout=8000) as opened:
+        profile.get_by_role("button", name="整理重复标签").click()
+    review = opened.value
+    review.locator("#profile").filter(has_text="ProfileB").wait_for(timeout=8000)
+    review.locator("#empty").wait_for(timeout=8000)
+    review.close()
     target = agent.evaluate("url => chrome.windows.create({url,focused:false})", fixture_url + "/selected")
     row = profile.locator(".window-entry").filter(has_text="Fixture /selected")
     row.locator(".window-toggle").click()
@@ -211,6 +223,100 @@ def check_web_capture(context, backend, profile_id, data_dir, agent, fixture_url
     assert sorted(win["id"] for win in archive["data"]["windows"]) == expected
     assert webtabs(agent) == before
     print("PASS switching Profiles clears close preferences and multi-window capture preserves both windows.")
+
+
+def check_duplicate_review(context, options, other, backend, credential, profile_id, fixture_url):
+    """Review Profile A after restoring the multi-window archive. Leave B alone."""
+    before, untouched = webtabs(options), webtabs(other)
+    with context.expect_page(timeout=8000) as opened:
+        options.locator("#duplicates").click()
+    review = opened.value
+    review.set_default_timeout(8000)
+    review.locator("#review").wait_for()
+    assert review.locator("article").count() == 3
+    assert review.get_by_text("固定 · 保护", exact=True).count() >= 1
+    assert review.get_by_text("含草稿 · 保护", exact=True).count() == 1
+    review.locator("#clear").click()
+    article = review.locator("article").filter(has_text=fixture_url + "/article")
+    article.locator("input").last.check()
+    assert article.locator("input").first.is_disabled()
+    if os.environ.get("TABOOM_REVIEW_SCREENSHOT"):
+        review.screenshot(path=os.environ["TABOOM_REVIEW_SCREENSHOT"], full_page=True)
+    review.locator("#submit").click()
+    review.get_by_role("button", name="取消", exact=True).click()
+    assert webtabs(options) == before
+    review.locator("#submit").click()
+    review.locator("#confirm").click()
+    review.locator("#status").filter(has_text="已关闭 1 个").wait_for()
+    assert len(webtabs(options)) == len(before) - 1
+    receipt = review.evaluate("async()=> (await import('./store.js')).getSetting('lastDuplicateCleanup')")
+    _, envelope = request(backend, "/api/v1/batches/" + receipt["batchId"], credential)
+    batch = envelope["data"]
+    assert batch["profileId"] == profile_id
+    assert [tab["id"] for win in batch["windows"] for tab in win["tabs"]] == receipt["closed"]
+    review.reload()
+    review.locator("#restore").click()
+    review.locator("#confirm").click()
+    review.locator("#status").filter(has_text="已重新打开 1 个").wait_for()
+    assert sorted(t["url"] for t in webtabs(options)) == sorted(t["url"] for t in before)
+    assert webtabs(other) == untouched
+    for suffix in ("/extra-one", "/extra-two"):
+        extra = context.new_page()
+        extra.goto(fixture_url + suffix)
+    live_before = webtabs(options)
+    with context.expect_page(timeout=8000) as opened:
+        options.locator("#duplicates").click()
+    review = opened.value
+    review.locator("#review").wait_for()
+    review.locator("#archive-all").click()
+    review.locator("#confirm").click()
+    review.locator("#archive-receipt").wait_for()
+    assert webtabs(options) == live_before, "Full archive closed or changed a live tab"
+    archive = review.evaluate("async()=> (await import('./store.js')).getSetting('lastDuplicateFullArchive')")
+    _, envelope = request(backend, "/api/v1/batches/" + archive["batchId"], credential)
+    full = envelope["data"]
+    original_tabs = [tab for win in full["windows"] for tab in win["tabs"]]
+    assert full["profileId"] == profile_id
+    assert len(original_tabs) == len(live_before)
+    assert len({tab["url"] for tab in original_tabs}) < len(original_tabs)
+    review.locator("#open-dedup").click()
+    review.locator("#reopen-summary").filter(has_text="拟打开 0 个").wait_for(timeout=8000)
+    assert review.locator("#reopen-start").is_disabled()
+    assert webtabs(options) == live_before
+    unique_urls = {tab["url"] for tab in original_tabs}
+    review.locator("#reopen-skip").uncheck()
+    review.locator("#reopen-grouping").select_option("site")
+    review.locator("#reopen-window-limit").fill("1")
+    review.locator("#reopen-summary").filter(has_text=f"分 {len(unique_urls)} 个窗口").wait_for(timeout=8000)
+    requests = []
+    context.on("request", lambda req: requests.append(req.url) if req.url in unique_urls else None)
+    review.locator("#reopen-start").click()
+    review.locator("#reopen-summary").filter(has_text="本次已创建 3 个").wait_for(timeout=8000)
+    assert len([p for p in context.pages if "/reopen-tab.html#" in p.url]) == 3
+    assert not requests and webtabs(options) == live_before
+    review.locator("#reopen-pause").click()
+    assert review.locator("#reopen-panel").is_hidden()
+    review.reload()
+    review.locator("#open-dedup").click()
+    review.locator("#reopen-summary").filter(has_text=f"还剩 {len(unique_urls) - 3} 个待处理").wait_for(timeout=8000)
+    review.locator("#reopen-start").click()
+    review.locator("#reopen-summary").filter(has_text="还剩 0 个待处理").wait_for(timeout=8000)
+    assert review.locator("#reopen-start").is_disabled()
+    deferred = [p for p in context.pages if "/reopen-tab.html#" in p.url]
+    assert len(deferred) == len(unique_urls)
+    assert not requests and webtabs(options) == live_before
+    for deferred_tab in deferred:
+        deferred_tab.locator("#load-page").click(timeout=8000)
+        deferred_tab.wait_for_url(lambda url: url in unique_urls)
+    assert set(requests) == unique_urls
+    opened_tabs = webtabs(options)
+    old_ids = {tab["id"] for tab in live_before}
+    added = [tab for tab in opened_tabs if tab["id"] not in old_ids]
+    assert len(added) == len(unique_urls) and {tab["url"] for tab in added} == unique_urls
+    assert len({tab["windowId"] for tab in added}) == len(added)
+    assert webtabs(other) == untouched
+    print("PASS duplicate review: cross-window scan, protected tabs, cancel, selective archive, SQLite, restore and Profile isolation.")
+    print("PASS full snapshot: preserve originals, skip open tabs, limit windows, persist progress and request sites only on loading placeholders.")
 
 
 def stop_process(process):
@@ -351,6 +457,7 @@ def main():
                     print(f"No actual user profiles, helper wake calls, or model calls were used. Browser tested: {browser_name}.")
                     if test_web:
                         check_web_capture(contexts[1], backend, me_b["id"], data_dir, b, fixture_url)
+                    check_duplicate_review(contexts[0], a, b, backend, credential, me_a["id"], fixture_url)
                 finally:
                     for context in reversed(contexts):
                         context.close()

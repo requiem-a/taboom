@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>重复标签整理 · TabOOM</title>
+  <link rel="icon" href="icon32.png">
+  <link rel="stylesheet" href="duplicates.css">
+  <script type="module" src="duplicates-page.js"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <img src="icon48.png" width="36" height="36" alt="TabOOM">
+      <div><h1>重复标签整理</h1><span id="profile"></span></div>
+      <button id="scan" disabled>重新扫描</button>
+    </header>
+    <p>仅比较当前个人资料中完整网址相同的普通网页。勾选要关闭的标签，每组至少留一个。点击标签标题可查看原网页。</p>
+    <div class="notice" id="access" hidden>
+      <span>部分网页无法检查草稿，已保留。可授权扩展检查普通网站，再重新扫描。</span>
+      <button id="grant">授权并重新扫描</button>
+    </div>
+    <div id="receipt" hidden>
+      <span id="saved"></span><button id="restore">重新打开上次关闭的标签</button>
+    </div>
+    <div id="status" role="status" aria-live="polite"></div>
+    <section id="review" hidden>
+      <div class="toolbar">
+        <div><strong id="stats"></strong><div id="counts"></div></div>
+        <div class="actions">
+          <button id="suggest">按建议选择</button>
+          <button id="clear">清空选择</button>
+          <button id="archive-all">归档全部标签</button>
+          <button id="submit" class="primary" disabled>归档并关闭</button>
+        </div>
+      </div>
+      <div id="archive-receipt" hidden>
+        <span id="archive-saved"></span>
+        <button id="open-dedup" class="primary" aria-expanded="false" aria-controls="reopen-panel">打开去重后的标签页</button>
+      </div>
+      <section id="reopen-panel" class="reopen-panel" aria-labelledby="reopen-title" hidden>
+        <h2 id="reopen-title">恢复计划</h2>
+        <fieldset id="reopen-options">
+          <legend>恢复设置</legend>
+          <label>分窗方式 <select id="reopen-grouping">
+            <option value="original">按原窗口</option>
+            <option value="site">按网站自动分窗</option>
+          </select></label>
+          <label>每窗上限 <input type="number" id="reopen-window-limit" min="1" max="100" value="20" required></label>
+          <label>每批上限 <select id="reopen-batch-limit">
+            <option value="10">10 个</option><option value="20" selected>20 个</option><option value="50">50 个</option>
+          </select></label>
+          <label><input id="reopen-skip" type="checkbox" checked> 跳过已打开的网址</label>
+          <label><input id="reopen-lazy" type="checkbox" checked> 点击后才加载网页</label>
+        </fieldset>
+        <p id="reopen-note">占位标签使用本机归档中的标题与网址。点击「加载网页」时才访问网站。现有标签保持打开。</p>
+        <p id="reopen-summary" role="status"></p>
+        <details id="reopen-layout">
+          <summary>查看分窗预览</summary>
+          <ol id="reopen-windows"></ol>
+        </details>
+        <div class="actions">
+          <button id="reopen-stop" hidden>取消剩余队列</button>
+          <button id="reopen-pause" hidden>稍后继续</button>
+          <button id="reopen-start" class="primary">打开第一批</button>
+        </div>
+      </section>
+      <div id="empty" hidden>没有发现重复网址</div>
+      <div id="groups"></div>
+    </section>
+  </main>
+  <dialog aria-labelledby="confirm-title">
+    <h2 id="confirm-title"></h2>
+    <p id="description"></p>
+    <form method="dialog" class="actions">
+      <button value="cancel" autofocus>取消</button>
+      <button value="ok" class="primary" id="confirm"></button>
+    </form>
+  </dialog>
+</body>
+</html>

@@ -145,6 +145,14 @@ export async function listBatches() {
   });
 }
 
+/** Read one snapshot without loading its page bodies. */
+export async function getBatchMetadata(id) {
+  return transact(['batches'], 'readonly', (transaction, done) => {
+    const request = transaction.objectStore('batches').get(id);
+    request.onsuccess = () => done(request.result ?? null);
+  });
+}
+
 export async function getBatch(id) {
   return transact(['batches', 'bodies'], 'readonly', (transaction, done) => {
     const request = transaction.objectStore('batches').get(id);

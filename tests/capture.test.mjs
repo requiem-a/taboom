@@ -2,6 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { browserName, capture, listWindows, previewWindows, restoreWindows } from '../extension/capture.js';
 import { extractPage } from '../extension/extractor.js';
+import { archiveAllTabs, archiveDuplicates, recommendedIds, scanDuplicates } from '../extension/duplicates.js';
+import { planReopen } from '../extension/reopen-plan.js';
 
 const makeTab = (id, changes = {}) => ({ id, windowId: 1, index: id - 1, url: `https://example.com/${id}`, title: `Page ${id}`, active: id === 1, pinned: false, audible: false, discarded: false, ...changes });
 
@@ -39,6 +41,103 @@ function install(tabs = [makeTab(1)], page = () => ({})) {
   };
   return state;
 }
+
+const copy = (id, changes = {}) => makeTab(id, { url: 'https://example.org/doc', ...changes });
+
+test('full archive keeps every tab while deduplicated restore keeps the first exact URL copy', async () => {
+  const state = install([
+    copy(1, { windowId: 1, url: 'https://example.org/a', index: 0, active: true }),
+    copy(2, { windowId: 1, url: 'https://example.org/a', index: 1 }),
+    copy(3, { windowId: 1, url: 'https://example.org/b', index: 2 }),
+    copy(4, { windowId: 2, url: 'https://example.org/a', index: 0 }),
+    copy(5, { windowId: 2, url: 'https://example.org/c', index: 1, active: true }),
+  ]);
+  chrome.windows.getAll = async () => [
+    { id: 1, focused: true, type: 'normal', tabs: [...state.tabs.values()].filter(tab => tab.windowId === 1) },
+    { id: 2, focused: false, type: 'normal', tabs: [...state.tabs.values()].filter(tab => tab.windowId === 2) },
+  ];
+  let saved;
+  const result = await archiveAllTabs(async batch => { saved = structuredClone(batch); });
+  assert.equal(saved.windows.flatMap(win => win.tabs).length, 5);
+  assert.equal(result.closed, 0);
+  assert.equal(state.tabs.size, 5);
+  const compact = planReopen(saved);
+  assert.deepEqual(compact.windows.map(win => win.tabs.map(tab => tab.id)), [[1, 3], [5]]);
+  assert.equal(compact.total, 3);
+  assert.equal(saved.windows.flatMap(win => win.tabs).length, 5);
+});
+
+test('live duplicates compare complete URLs and choose an active or most recent copy', async () => {
+  const state = install([copy(1), copy(2, { lastAccessed: 100 }), copy(3, { url: 'https://example.org/doc#other' }),
+    copy(4, { url: 'https://example.org/doc?utm_medium=email' }), copy(5, { incognito: true }),
+    copy(6, { url: 'http://localhost:5173/' }), copy(7, { url: 'http://localhost:5173/' })]);
+  const { groups, total } = await scanDuplicates();
+  assert.equal(total, 4);
+  assert.deepEqual([...recommendedIds(groups)], [2]);
+  assert.deepEqual(state.inspected, [1, 2]);
+  state.tabs.get(1).active = false;
+  assert.deepEqual([...recommendedIds((await scanDuplicates()).groups)], [1]);
+  assert.deepEqual(state.removed, []);
+});
+
+test('duplicate review blocks protected tabs, forged selections and removal of the last copy', async () => {
+  install([copy(1), copy(2, { pinned: true }), copy(3, { audible: true }), copy(4, { discarded: true }), copy(5), copy(6)],
+    tab => { if (tab.id === 6) throw new Error(); return { hasDraft: tab.id === 5 }; });
+  const { groups } = await scanDuplicates();
+  assert.deepEqual([...recommendedIds(groups)], [1]);
+  for (const id of [2, 3, 4, 5, 6, 7]) {
+    await assert.rejects(archiveDuplicates(groups, new Set([id]), assert.fail), /保护|变更/);
+  }
+  install([copy(1), copy(2)]);
+  await assert.rejects(archiveDuplicates((await scanDuplicates()).groups, new Set([1, 2]), assert.fail), /保留/);
+});
+
+test('duplicate cleanup only removes the selected tab after commit, even when another copy opens', async () => {
+  const state = install([copy(1), copy(2)]);
+  const { groups } = await scanDuplicates();
+  await assert.rejects(archiveDuplicates(groups, new Set([2]), async () => { throw new Error('disk full'); }), /disk full/);
+  const result = await archiveDuplicates(groups, new Set([2]), async batch => {
+    assert.deepEqual(state.removed, []);
+    assert.deepEqual(batch.windows.flatMap(win => win.tabs.map(t => t.id)), [2]);
+    state.tabs.set(3, copy(3));
+  });
+  assert.deepEqual(result.closed, [2]);
+  assert.deepEqual([...state.tabs.keys()], [1, 3]);
+  assert.deepEqual(state.removedWindows, []);
+});
+
+test('duplicate cleanup finishes background copies before closing selected active tabs', async () => {
+  const state = install([copy(1), copy(2), copy(3, { pinned: true })]);
+  const { groups } = await scanDuplicates();
+  const remove = chrome.tabs.remove;
+  chrome.tabs.remove = async id => {
+    await remove(id);
+    if (id === 1 && state.tabs.has(2)) state.tabs.get(2).active = true;
+  };
+  await archiveDuplicates(groups, recommendedIds(groups), async () => {});
+  assert.deepEqual(state.removed, [2, 1]);
+});
+
+test('duplicate cleanup rechecks keeper, URL, window, document, activity and drafts after committing', async () => {
+  for (const change of ['keeper', 'url', 'window', 'document', 'active', 'draft', 'pinned', 'audible', 'discarded']) {
+    let committed = false;
+    const state = install([copy(1), copy(2)], () => {
+      if (committed && change === 'draft') return { hasDraft: true };
+      if (committed && change === 'document') return { documentKey: 'different' };
+      return {};
+    });
+    const { groups } = await scanDuplicates();
+    const result = await archiveDuplicates(groups, new Set([2]), async () => {
+      committed = true;
+      if (change === 'keeper') state.tabs.delete(1);
+      else if (change === 'url') state.tabs.get(2).url += '#new';
+      else if (change === 'window') state.tabs.get(2).windowId++;
+      else state.tabs.get(2)[change] = true;
+    });
+    assert.equal(result.skipped, 1, change);
+    assert.deepEqual(state.removed, [], change);
+  }
+});
 
 test('listWindows includes only normal, non-private web pages in tab order', async () => {
   install();

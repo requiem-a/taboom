@@ -54,6 +54,7 @@ field('setup').addEventListener('submit', async event => {
 });
 
 field('open').addEventListener('click', openDashboard);
+field('duplicates').addEventListener('click', () => chrome.tabs.create({ url: chrome.runtime.getURL('duplicates.html') }));
 field('export').addEventListener('click', async () => {
   try {
     const parts = ['{"format":"tabloom-1","batches":['];

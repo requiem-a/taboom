@@ -13,3 +13,23 @@ export function requestExtensionPoll(type: 'poll-now' | 'windows-now' = 'poll-no
     // A missing bridge is not an error: the scheduled poll still picks it up.
   }
 }
+
+export function openDuplicateReview(profileId: string): Promise<boolean> {
+  return new Promise(resolve => {
+    const requestId = crypto.randomUUID();
+    function finish(opened: boolean) {
+      window.clearTimeout(timeout);
+      window.removeEventListener('message', receive);
+      resolve(opened);
+    }
+    function receive(event: MessageEvent) {
+      if (event.source === window && event.origin === location.origin &&
+          event.data?.target === 'taboom.duplicates' && event.data.requestId === requestId) {
+        finish(event.data.opened === true);
+      }
+    }
+    const timeout = window.setTimeout(() => finish(false), 3000);
+    window.addEventListener('message', receive);
+    window.postMessage({ target: 'taboom.dashboard', type: 'open-duplicates', profileId, requestId }, location.origin);
+  });
+}
