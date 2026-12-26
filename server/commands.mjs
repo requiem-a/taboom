@@ -118,7 +118,10 @@ export class CommandService {
     profileId = uuid(profileId);
     const row = this.db.prepare('SELECT * FROM commands WHERE id=?').get(id);
     if (!row || row.profile_id !== profileId) fail(404, 'Command not found for this Profile');
-    if (typeof token !== 'string' || token.length > 200 || !row.lease_hash || !timingSafeEqual(Buffer.from(hash(token), 'hex'), Buffer.from(row.lease_hash, 'hex'))) fail(403, 'Invalid command lease');
+    // timingSafeEqual throws on unequal length, so a corrupted hash must be
+    // rejected as an invalid lease instead of surfacing as a 500.
+    if (typeof token !== 'string' || token.length > 200 || typeof row.lease_hash !== 'string' || !/^[0-9a-f]{64}$/.test(row.lease_hash)) fail(403, 'Invalid command lease');
+    if (!timingSafeEqual(Buffer.from(hash(token), 'hex'), Buffer.from(row.lease_hash, 'hex'))) fail(403, 'Invalid command lease');
     return row;
   }
 

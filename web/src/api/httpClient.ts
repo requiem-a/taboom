@@ -11,6 +11,8 @@ import {
   type HealthResponse,
   type Model,
   type PageListResponse,
+  type PairingInput,
+  type PairingResponse,
   type Profile,
   type ProfileCreateResponse,
   type ProfileInput,
@@ -28,7 +30,7 @@ import {
 } from '../types/api';
 import { isValidIdempotencyKey, makeIdempotencyKey } from './idempotency';
 import { requestExtensionPoll } from './extensionBridge';
-import { DEFAULT_BASE_URL, normalizeBaseUrl } from './storage';
+import { DEFAULT_BASE_URL, normalizeBaseUrl, normalizeControllerToken } from './storage';
 
 export { TabOomApiError };
 
@@ -37,6 +39,9 @@ interface RequestOptions {
   body?: unknown;
   idempotencyKey?: string;
   requireAuth?: boolean;
+  headers?: Record<string, string>;
+  allowNotModified?: boolean;
+  onResponse?: (response: Response) => void;
 }
 
 function isErrorEnvelope(value: unknown): value is ErrorEnvelope {
@@ -66,16 +71,18 @@ function buildQuery(params: Record<string, string | number | boolean | undefined
 export class HttpTabOomClient implements TabOomClient {
   private readonly baseUrl: string;
   private readonly token: string;
+  private windowsCache?: { etag: string; items: ProfileWindows[] };
 
   constructor(baseUrl: string = DEFAULT_BASE_URL, token: string = '') {
     this.baseUrl = normalizeBaseUrl(baseUrl);
-    this.token = token.trim();
+    this.token = normalizeControllerToken(token);
   }
 
   private async request<T>(path: string, opts: RequestOptions = {}): Promise<T> {
     const method = opts.method ?? 'GET';
     const requireAuth = opts.requireAuth ?? true;
     const headers: Record<string, string> = {};
+    Object.assign(headers, opts.headers);
 
     if (this.token) {
       headers['Authorization'] = `Bearer ${this.token}`;
@@ -124,6 +131,9 @@ export class HttpTabOomClient implements TabOomClient {
         null
       );
     }
+
+    opts.onResponse?.(response);
+    if (response.status === 304 && opts.allowNotModified) return undefined as T;
 
     const headerRequestId = response.headers.get('X-Request-Id');
     let payload: unknown = null;
@@ -188,7 +198,20 @@ export class HttpTabOomClient implements TabOomClient {
   }
 
   listWindows(): Promise<ProfileWindows[]> {
-    return this.request<ProfileWindows[]>('/api/v1/windows');
+    const cached = this.windowsCache;
+    let responseEtag = '';
+    return this.request<ProfileWindows[] | undefined>('/api/v1/windows', {
+      allowNotModified: true,
+      ...(cached ? { headers: { 'If-None-Match': cached.etag } } : {}),
+      onResponse: response => {
+        if (response.status === 304) return;
+        responseEtag = response.headers.get('ETag') ?? '';
+      }
+    }).then(items => {
+      if (items === undefined) return this.windowsCache?.items ?? cached?.items ?? [];
+      if (responseEtag) this.windowsCache = { etag: responseEtag, items };
+      return items;
+    });
   }
 
   getProfile(id: string): Promise<Profile> {
@@ -205,6 +228,18 @@ export class HttpTabOomClient implements TabOomClient {
     return this.request<ProfileCreateResponse>('/api/v1/profiles', {
       method: 'POST',
       body,
+    });
+  }
+
+  createPairing(input: PairingInput): Promise<PairingResponse> {
+    return this.request<PairingResponse>('/api/v1/pairings', {
+      method: 'POST',
+      body: {
+        id: input.id,
+        browser: input.browser,
+        name: input.name,
+        directory: input.directory ?? '',
+      },
     });
   }
 

@@ -39,8 +39,8 @@ export async function listWindows() {
 }
 
 // Only the live picker needs empty windows. Never send archive records for preview.
-export async function previewWindows() {
-  return (await normalWindows()).map(win => ({
+function windowPreview(win) {
+  return {
     id: win.id, focused: Boolean(win.focused), minimized: win.state === 'minimized',
     total: (win.tabs || []).filter(tab => !tab.incognito).length,
     tabs: eligibleTabs(win).map(tab => {
@@ -52,38 +52,64 @@ export async function previewWindows() {
         active: Boolean(tab.active), pinned: Boolean(tab.pinned), audible: Boolean(tab.audible)
       };
     })
+  };
+}
+
+export async function previewWindows(windowIds) {
+  if (windowIds === undefined) return (await normalWindows()).map(windowPreview);
+  const ids = [...new Set(windowIds)].filter(Number.isSafeInteger);
+  const windows = await Promise.all(ids.map(async id => {
+    try { return await chrome.windows.get(id, { populate: true }); }
+    catch { return null; }
   }));
+  return { windows: windows.filter(win => win?.type === 'normal' && !win.incognito).map(windowPreview),
+    removedWindowIds: windows.flatMap((win, index) => win ? [] : [ids[index]]) };
 }
 
 export async function getTab(id) {
   try { return await chrome.tabs.get(id); } catch { return null; }
 }
 
-export async function inspect(tab, readText, documentId) {
+export async function inspect(tab, readText, documentId, { duplicateReview = false, signal } = {}) {
   let timer;
+  let abort;
   try {
+    if (signal?.aborted) throw Object.assign(new Error('Inspection canceled'), { name: 'AbortError' });
     const target = documentId ? { tabId: tab.id, documentIds: [documentId] } : { tabId: tab.id, frameIds: [0] };
-    const execution = chrome.scripting.executeScript({ target, func: extractPage, args: [{ readText }] });
+    const execution = chrome.scripting.executeScript({ target, func: extractPage, args: [{ readText, duplicateReview }] });
     const results = await Promise.race([
       execution,
-      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('Page inspection timed out')), READ_TIMEOUT); })
+      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('Page inspection timed out')), READ_TIMEOUT); }),
+      ...(signal ? [new Promise((_, reject) => {
+        abort = () => reject(Object.assign(new Error('Inspection canceled'), { name: 'AbortError' }));
+        signal.addEventListener('abort', abort, { once: true });
+      })] : [])
     ]);
     const entry = results?.[0];
     if (!entry?.result || entry.result.url !== tab.url) return null;
     return { ...entry.result, documentId: entry.documentId };
-  } catch { return null; }
-  finally { clearTimeout(timer); }
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    return null;
+  }
+  finally {
+    clearTimeout(timer);
+    if (abort) signal.removeEventListener('abort', abort);
+  }
 }
 
-export async function mapLimit(items, run) {
+export async function mapLimit(items, run, concurrency = CONCURRENCY, { signal } = {}) {
   let next = 0;
   const results = new Array(items.length);
-  await Promise.all(Array.from({ length: Math.min(CONCURRENCY, items.length) }, async () => {
-    while (next < items.length) {
+  const workers = Array.from({ length: Math.min(Math.max(1, concurrency), items.length) }, async () => {
+    while (next < items.length && !signal?.aborted) {
       const index = next++;
       results[index] = await run(items[index]);
     }
-  }));
+  });
+  const settled = await Promise.allSettled(workers);
+  const failed = settled.find(result => result.status === 'rejected');
+  if (failed?.status === 'rejected') throw failed.reason;
   return results;
 }
 
@@ -126,7 +152,8 @@ export async function capture(windows, { close = false, readText = false, commit
       record.contentStatus = fresh.discarded ? 'discarded' : !readText ? 'skipped' : hasText ? 'saved' : 'unavailable';
       if (page && readText) { record.text = page.text || ''; record.truncated = Boolean(page.truncated); }
       const unreadable = !fresh.discarded && needsInspection && (!page || (readText && !hasText));
-      record.protectedReason = afterRead.pinned ? 'pinned' : afterRead.audible ? 'audible' : page?.hasDraft ? 'draft' : unreadable ? 'unreadable' : '';
+      record.protectedReason = afterRead.pinned ? 'pinned' : afterRead.audible ? 'audible' :
+        close && fresh.discarded ? 'discarded' : page?.hasDraft ? 'draft' : unreadable ? 'unreadable' : '';
       return { original, record, documentId: page?.documentId, documentKey: page?.documentKey };
     } finally {
       done++;

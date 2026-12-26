@@ -1,6 +1,20 @@
 import type { ConnectionConfig } from '../types/api';
 
-export const DEFAULT_BASE_URL = 'http://127.0.0.1:43127';
+// The documented API port is 43127, but Windows Hyper-V/WSL/container runtimes
+// can reserve that entire range, so it may be impossible to bind on this machine.
+// Start from the documented fallback; discoverBackendBaseUrl() upgrades the
+// address to a live 43127 server when one actually answers.
+export const DEFAULT_BASE_URL = 'http://127.0.0.1:5175';
+
+/**
+ * Accept a raw controller.token file value, a value pasted with a "Bearer "
+ * prefix, or text that merely contains the token, and return the 46-character
+ * credential. Anything else is returned trimmed so callers can reject it.
+ */
+export function normalizeControllerToken(raw: string): string {
+  const match = raw.match(/tc_[A-Za-z0-9_-]{43}/);
+  return match ? match[0] : '';
+}
 
 const META_KEY = 'taboom.controller.meta.v1';
 const SESSION_TOKEN_KEY = 'taboom.controller.token.session.v1';
@@ -25,7 +39,7 @@ export function loadConnectionConfig(): ConnectionConfig {
 
     const sessionToken = window.sessionStorage.getItem(SESSION_TOKEN_KEY) ?? '';
     const localToken = rememberToken ? (window.localStorage.getItem(PERSIST_TOKEN_KEY) ?? '') : '';
-    const token = sessionToken || localToken;
+    const token = normalizeControllerToken(sessionToken || localToken);
 
     return {
       baseUrl,
@@ -43,7 +57,7 @@ export function loadConnectionConfig(): ConnectionConfig {
 
 export function saveConnectionConfig(config: ConnectionConfig): void {
   const cleanUrl = normalizeBaseUrl(config.baseUrl);
-  const cleanToken = config.token.trim();
+  const cleanToken = normalizeControllerToken(config.token);
 
   try {
     const meta: StoredMeta = {

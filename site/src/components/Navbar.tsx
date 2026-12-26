@@ -4,7 +4,7 @@ import { ArrowUpRight, Menu, Terminal, X } from 'lucide-react'
 export function TaboomEmblem({ size = 38, onDark = false }: { size?: number; onDark?: boolean }) {
   const img = (
     <img
-      src="./logo.png"
+      src="./logo-192.png"
       width={size}
       height={size}
       alt="TabOOM"
@@ -44,7 +44,8 @@ const NAV_LINKS = [
   { href: '#simulator', label: '实时模拟' },
   { href: '#lifecycle', label: '安全契约' },
   { href: '#api-contract', label: 'API 契约' },
-  { href: '#quickstart', label: '快速开始' }
+  { href: '#quickstart', label: '快速开始' },
+  { href: '#faq', label: '常见问题' }
 ]
 
 export function Navbar() {

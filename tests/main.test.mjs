@@ -61,13 +61,20 @@ test('CLI serves health/schema, protects its token, locks the data directory and
   try {
     let process=launch(['start','--data-dir',directory,'--port',String(port)]);children.push(process);
     await waitReady(process,port);
-    assert.equal((await (await fetch(origin+'/health')).json()).data.status,'ok');
-    const schema=await (await fetch(origin+'/openapi.json')).json();
-    const verbs=new Set(['get','put','post','delete','options','head','patch','trace']);
-    assert.equal(Object.values(schema.paths).reduce((sum,path)=>sum+Object.keys(path).filter(key=>verbs.has(key)).length,0),34);
-    assert.ok(schema.paths['/api/v1/windows'].get);
+    const health=await (await fetch(origin+'/health')).json();
+    assert.equal(health.data.status,'ok');
+    assert.equal(typeof health.data.nonce,'string');
+    assert.equal(typeof health.data.proof,'string');
     const token=(await readFile(path.join(directory,'controller.token'),'utf8')).trim();
     assert.match(token,/^tc_[A-Za-z0-9_-]{43}$/);
+    assert.equal((await fetch(origin+'/openapi.json')).status,401,'the schema requires the controller credential');
+    const schema=await (await fetch(origin+'/openapi.json',{headers:{Authorization:`Bearer ${token}`}})).json();
+    const verbs=new Set(['get','put','post','delete','options','head','patch','trace']);
+    assert.equal(Object.values(schema.paths).reduce((sum,path)=>sum+Object.keys(path).filter(key=>verbs.has(key)).length,0),37);
+    assert.ok(schema.paths['/api/v1/windows'].get);
+    assert.ok(schema.paths['/api/v1/session/verify'].post);
+    assert.ok(schema.paths['/api/v1/pairings'].post);
+    assert.deepEqual(schema.paths['/api/v1/pairings/redeem'].post.security,[]);
     assert.ok(!process.output.includes(token),'startup never logs bearer token');
     const input={id:randomUUID(),name:'CLI 测试资料',browser:'Chrome',directory:'Profile 2'};
     const registered=await api(origin,token,'/api/v1/profiles','POST',input);

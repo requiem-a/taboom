@@ -17,7 +17,13 @@
     input:not([type=checkbox]) { display: block; box-sizing: border-box; width: 100%; margin-top: 5px }
     input[type=checkbox] { margin: 0 6px 0 0 }
     button { cursor: pointer; background: white; color: #204a9f }
-    button[type=submit] { background: #225bd3; color: white; border-color: #225bd3 }
+    #pairing-panel, #intro { margin: 22px 0; border-radius: 12px; padding: 16px 20px; background: #eff6ff }
+    h2 { font-size: 17px; margin: 0 }
+    #intro p, #pairing-panel p { margin: 8px 0 14px }
+    button { margin: 3px 0 }
+    #setup { padding-top: 12px; border-top: 1px solid #e2e8f0 }
+    @media(max-width:540px){main{padding:18px;margin:10px auto}h1{font-size:18px}}
+    button[type=submit], #approve-pairing, #intro button { background: #225bd3; color: white; border-color: #225bd3 }
     button:disabled { opacity: .55; cursor: wait }
     footer { border-top: 1px solid #e2e8f0; margin-top: 24px; padding-top: 18px }
     [role=status] { color: #006855 }
@@ -27,12 +33,24 @@
 <body>
   <main>
     <header><img src="icon48.png" width="36" height="36" alt=""><h1>连接当前浏览器到 TabOOM</h1></header>
-    <p>每个浏览器个人资料只需登记一次。连接后，扩展会在后台接收本机控制台的归档和恢复命令。</p>
+    <section id="intro">
+      <h2>第一次使用</h2>
+      <p>启用扩展后，启动 TabOOM 并打开本机控制台，当前个人资料会自动建立一次性本机连接。连接完成后会自动重连。</p>
+      <button id="guide" type="button">前往控制台</button>
+    </section>
+    <section id="pairing-panel" hidden aria-live="polite">
+      <h2>待完成的本机连接请求</h2>
+      <p id="pairing-description"></p>
+      <p>配对请求只在本机有效，约两分钟后失效。控制端令牌不会发送给扩展。</p>
+      <button id="approve-pairing" type="button">授权并连接</button>
+      <button id="cancel-pairing" type="button">取消请求</button>
+    </section>
     <form id="setup" autocomplete="off">
+      <h2>手动连接与恢复</h2>
       <label>个人资料名称<input id="name" required maxlength="100"></label>
-      <label>本机服务端口<input id="port" type="number" min="1" max="65535" value="43127" required></label>
+      <label>本机服务端口<input id="port" type="number" min="1" max="65535" value="5175" required></label>
       <small>使用 127.0.0.1，端口须与网页控制台填写的后端端口一致。</small>
-      <label>控制令牌<input id="token" type="password" required autocomplete="off" placeholder="粘贴 controller.token 的内容"></label>
+      <label>控制令牌或此资料的专属令牌<input id="token" type="password" required autocomplete="off" placeholder="仅手动连接需要填写"></label>
       <small>控制令牌仅用于本次登记。扩展只保存当前个人资料的专属令牌。</small>
       <label><input id="websites" type="checkbox">允许读取普通网站正文及检查关闭前的编辑状态</label>
       <p>不勾选时仅申请本机访问权限。已授予的网站权限可在浏览器的扩展管理页调整。</p>
@@ -43,6 +61,7 @@
       <button id="open">打开网页控制台</button>
       <button id="duplicates">整理重复标签</button>
       <button id="export">导出当前 Profile</button>
+      <small>智能去重可先<a id="scan-only" href="duplicates.html#scan" target="_blank" rel="noopener">仅扫描网址</a>，无需授权读取网页内容。</small>
       <small>导出的本地归档含网址、已存正文和摘要，请妥善保管。</small>
     </footer>
   </main>

@@ -1,8 +1,9 @@
-import {mkdirSync,readFileSync,writeFileSync,openSync,closeSync,unlinkSync} from 'node:fs';
+import {existsSync,mkdirSync,readFileSync,writeFileSync,openSync,closeSync,unlinkSync} from 'node:fs';
 import {resolve,join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {createApplication} from './app.mjs';
 import {newControllerToken} from './auth.mjs';
+import {auditDataDirectory,defaultDataDirectory,hardenDataDirectory} from './hardening.mjs';
 import {modelOrigin} from '../extension/summary.js';
 
 export function loadModels(filename){
@@ -56,11 +57,16 @@ export async function main(args=process.argv.slice(2)){
   const command=args[0]&&!args[0].startsWith('-')?args.shift():'start';
   if(!['start','token','help'].includes(command))throw new Error('Supported commands are start, token and help');
   if(command==='help'){
-    console.log('node server/main.mjs [start|token] [--data-dir PATH] [--port 43127] [--models FILE] [--ui-origin http://localhost:5173] [--concurrency 1]');
+    console.log('node server/main.mjs [start|token] [--data-dir PATH] [--port 43127] [--models FILE] [--ui-origin http://localhost:5173] [--concurrency 1] [--retention-days 0] [--max-db-bytes 2147483648] [--harden-acl]');
     return;
   }
-  const options={dataDir:resolve(process.env.TABLOOM_DATA_DIR||'.tabloom-data'),port:Number(process.env.TABLOOM_PORT||43127),models:process.env.TABLOOM_MODELS_FILE||'',origins:(process.env.TABLOOM_UI_ORIGINS||'').split(',').filter(Boolean),concurrency:1};
+  const legacyDataDir=resolve('.tabloom-data');
+  const options={dataDir:resolve(defaultDataDirectory({legacyExists:existsSync(legacyDataDir)})),
+    port:Number(process.env.TABLOOM_PORT||43127),models:process.env.TABLOOM_MODELS_FILE||'',
+    origins:(process.env.TABLOOM_UI_ORIGINS||'').split(',').filter(Boolean),concurrency:1,
+    retentionDays:0,maxDbBytes:2*1024*1024*1024,hardenAcl:false};
   while(args.length){
+    if(args[0]==='--harden-acl'){args.shift();options.hardenAcl=true;continue;}
     const key=args.shift(),value=args.shift();
     if(value===undefined)throw new Error('Missing command option value');
     if(key==='--data-dir')options.dataDir=resolve(value);
@@ -68,16 +74,35 @@ export async function main(args=process.argv.slice(2)){
     else if(key==='--models')options.models=resolve(value);
     else if(key==='--ui-origin')options.origins.push(value);
     else if(key==='--concurrency')options.concurrency=Number(value);
+    else if(key==='--retention-days')options.retentionDays=Number(value);
+    else if(key==='--max-db-bytes')options.maxDbBytes=Number(value);
     else throw new Error('Unknown command option');
   }
   if(!Number.isInteger(options.port)||options.port<1||options.port>65535)throw new Error('Port must be between 1 and 65535');
+  if(!Number.isInteger(options.retentionDays)||options.retentionDays<0)throw new Error('Retention days must be zero (keep forever) or a positive integer');
+  if(!Number.isInteger(options.maxDbBytes)||options.maxDbBytes<1024*1024)throw new Error('The archive size limit must be at least 1 MiB');
   mkdirSync(options.dataDir,{recursive:true,mode:0o700});
+  const log=event=>console.error(JSON.stringify(event));
+  // ACL tightening is opt-in: a single-user machine does not need its data
+  // directory rewritten, and the default path must never change silently.
+  if(options.hardenAcl){
+    const audit=auditDataDirectory(options.dataDir);
+    if(!audit.ok||audit.broad.length){
+      if(hardenDataDirectory(options.dataDir,{log}).ok){
+        log({code:'STORAGE_PERMISSION',message:'Broad local-account grants were removed from the data directory; the current user and required service principals remain'});
+      }
+    }
+  }
   const credential=controllerToken(options.dataDir);
   if(command==='token'){console.log(credential.token);return;}
   const models=loadModels(options.models),unlock=lockDirectory(options.dataDir);
   let app;
   try{
-    app=createApplication({dbPath:join(options.dataDir,'archive.sqlite'),controllerToken:credential.token,models,uiOrigins:options.origins,concurrency:options.concurrency,log:event=>console.error(JSON.stringify(event))});
+    app=createApplication({dbPath:join(options.dataDir,'archive.sqlite'),controllerToken:credential.token,models,uiOrigins:options.origins,concurrency:options.concurrency,maxDbBytes:options.maxDbBytes,log});
+    if(options.retentionDays>0){
+      const removed=app.repository.pruneOlderThan(options.retentionDays);
+      if(removed)log({code:'ARCHIVE_PRUNED',message:'Archives older than the retention window were removed',batches:removed});
+    }
     const url=await app.listen(options.port);
     console.log('TabOOM API listening at '+url);
     console.log('API specification at '+url+'/openapi.json');

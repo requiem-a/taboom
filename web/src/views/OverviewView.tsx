@@ -14,6 +14,9 @@ import {
 } from 'lucide-react';
 import { BrowserIcon, EmptyState, SiteGlyph } from '../components/ui';
 import type { Batch, Command, Page, Site, Stats } from '../types/api';
+import type { LiveWindows } from '../api/useOpenWindows';
+import { windowCounts } from '../api/windowCounts';
+import { openDuplicateReview } from '../api/extensionBridge';
 import type { ViewProps } from '../types/views';
 import {
   formatNumber,
@@ -23,18 +26,27 @@ import {
   humanizeApiError,
 } from '../utils/format';
 
-export function OverviewView({ ctx }: ViewProps) {
+export function OverviewView({ ctx, live }: ViewProps & { live: LiveWindows }) {
   const [stats, setStats] = useState<Stats | null>(null);
   const [sites, setSites] = useState<Site[]>([]);
   const [pages, setPages] = useState<Page[]>([]);
   const [batches, setBatches] = useState<Batch[]>([]);
   const [commands, setCommands] = useState<Command[]>([]);
+  const [pendingScan, setPendingScan] = useState<{ profileId: string; since: number } | null>(null);
+  const [scanError, setScanError] = useState('');
 
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const profileId = ctx.selectedProfileId || undefined;
+
+  useEffect(() => {
+    if (pendingScan && (live.duplicateScans[pendingScan.profileId]?.scannedAt ?? 0) >= pendingScan.since) {
+      setPendingScan(null);
+      setScanError('');
+    }
+  }, [live.duplicateScans, pendingScan]);
 
   const selectedProfile = useMemo(
     () => ctx.profiles.find((p) => p.id === ctx.selectedProfileId) ?? null,
@@ -166,6 +178,7 @@ export function OverviewView({ ctx }: ViewProps) {
             type="button"
             className="btn btn-secondary btn-sm"
             onClick={() => {
+              live.refresh();
               void loadData(true);
               void ctx.refreshProfiles();
             }}
@@ -216,7 +229,60 @@ export function OverviewView({ ctx }: ViewProps) {
         </div>
       ) : null}
 
-      {/* 6 KPI Metric Cards (Matches d8296a16 reference layout) */}
+      <section className="card" aria-label="当前打开的窗口和标签页">
+        <div className="card-header">
+          <h2 className="card-title">当前打开</h2>
+          <span className="text-secondary text-xs">自动更新 · 不含无痕窗口</span>
+        </div>
+        {live.error ? <p className="card-padded" role="alert">窗口数据读取失败，正在重试。</p>
+          : !live.reports ? <p className="card-padded">正在读取窗口…</p>
+          : !ctx.profiles.length ? <p className="card-padded">等待浏览器连接…</p>
+          : ctx.profiles.filter(p => !profileId || p.id === profileId).map(profile => {
+            const report = live.reports?.find(r => r.profileId === profile.id);
+            const counts = report && windowCounts(report.windows);
+            return <div className="live-profile-row" key={profile.id}>
+              <div className="row"><BrowserIcon browser={profile.browser} size={21} />
+                <strong>{profile.browser} · {profile.name}</strong></div>
+              {report && counts ? <>
+                <div className="row-wrap">
+                  <strong>{formatNumber(counts.windows)} 个窗口</strong>
+                  <strong>{formatNumber(counts.total)} 个标签页</strong>
+                  <span className="text-secondary">{formatNumber(counts.eligible)} 个可归档</span>
+                </div>
+                <button className="btn btn-secondary btn-sm" onClick={() => ctx.navigate('windows', {profileId: profile.id})}>
+                  查看窗口 <ArrowRight size={13} />
+                </button>
+                <button className="btn btn-secondary btn-sm" disabled={pendingScan?.profileId === profile.id}
+                  onClick={() => {
+                    const since = Date.now();
+                    setPendingScan({ profileId: profile.id, since });
+                    setScanError('');
+                    void openDuplicateReview(profile.id, true).then(opened => {
+                      if (!opened) {
+                        setPendingScan(current => current?.profileId === profile.id ? null : current);
+                        setScanError('未能打开此 Profile 的扩展扫描页，请确认扩展已连接。');
+                      }
+                    });
+                  }}>
+                  {pendingScan?.profileId === profile.id ? '正在扫描…' : '实时扫描去重'}
+                </button>
+                <button className="btn btn-secondary btn-sm" onClick={() => void openDuplicateReview(profile.id)}>
+                  查看扩展本地详情
+                </button>
+                {live.duplicateScans[profile.id] ? <div className="text-xs text-secondary" aria-live="polite">
+                  <div>扩展本地扫描 · {new Date(live.duplicateScans[profile.id].scannedAt).toLocaleString()} · 规则 {live.duplicateScans[profile.id].ruleVersion}</div>
+                  <div>完整网址 {formatNumber(live.duplicateScans[profile.id].uniqueUrls)} · 内容估计 {formatNumber(live.duplicateScans[profile.id].distinctContent)} · 疑似组 {formatNumber(live.duplicateScans[profile.id].suspectedGroups)} · 受保护 {formatNumber(live.duplicateScans[profile.id].protectedTabs)} · {live.duplicateScans[profile.id].durationMs} ms</div>
+                </div> : null}
+              </> : <span className="text-secondary">等待窗口心跳…</span>}
+            </div>;
+          })}
+        {scanError ? <p className="card-padded" role="alert">{scanError}</p> : null}
+      </section>
+
+      <div>
+        <h2 className="card-title">历史归档</h2>
+        <p className="card-subtitle">仅统计已保存的快照。连接浏览器后不会自动归档。</p>
+      </div>
       <section className="kpi-grid" aria-label="核心归档指标">
         {loading && !stats ? (
           Array.from({ length: 6 }).map((_, idx) => (
@@ -233,7 +299,7 @@ export function OverviewView({ ctx }: ViewProps) {
               className="kpi-card clickable"
               onClick={() => ctx.navigate('pages')}
             >
-              <span className="kpi-label">出现标签数</span>
+              <span className="kpi-label">已归档标签</span>
               <span className="kpi-value">{formatNumber(counts.tabs)}</span>
               <span className="kpi-hint positive">跨批次归档快照总数</span>
             </button>
@@ -253,7 +319,7 @@ export function OverviewView({ ctx }: ViewProps) {
               className="kpi-card clickable"
               onClick={() => ctx.navigate('pages')}
             >
-              <span className="kpi-label">网站数</span>
+              <span className="kpi-label">已归档网站</span>
               <span className="kpi-value">{formatNumber(counts.sites)}</span>
               <span className="kpi-hint">按主机名聚合统计</span>
             </button>
@@ -273,7 +339,7 @@ export function OverviewView({ ctx }: ViewProps) {
               className="kpi-card clickable"
               onClick={() => ctx.navigate('batches')}
             >
-              <span className="kpi-label">窗口快照</span>
+              <span className="kpi-label">已归档窗口</span>
               <span className="kpi-value">{formatNumber(counts.windows)}</span>
               <span className="kpi-hint">保留原窗口与顺序</span>
             </button>

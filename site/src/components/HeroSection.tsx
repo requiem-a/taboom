@@ -8,7 +8,7 @@ const TELEMETRY_SPECS = [
   },
   {
     label: 'OPENAPI 3.1 CONTRACT',
-    value: '33 个 REST 端点',
+    value: '34 个 REST 端点',
     sub: '完整机器可读契约 + TypeScript 类型定义与中文文档'
   },
   {
@@ -41,7 +41,7 @@ export function HeroSection() {
             </h1>
 
             <p className="hero__lead">
-              TabOOM（Tab + Out of Memory）是面向 <strong>Chrome 与 Edge 多 Profile 重度用户</strong>的本地优先标签归档工作台。
+              TabOOM（Tab + Out of Memory）是开源、本地优先的 <strong>Chrome / Edge 多 Profile 标签管理器与标签归档工作台</strong>。
               后端以 Node.js 22 内置 HTTP 与 SQLite 集中保存正文与去重索引，各 Profile 扩展仅在自身账号环境中采集与恢复——先确认{' '}
               <code className="mono" style={{ fontSize: '0.9em', color: 'var(--leaf)', fontWeight: 600 }}>
                 persisted: true
@@ -59,7 +59,7 @@ export function HeroSection() {
                 零依赖启动本地服务
               </a>
               <a href="#api-contract" className="btn btn--ghost">
-                浏览 33 个 API 契约
+                浏览 34 个 API 契约
                 <ArrowDownRight size={15} />
               </a>
             </div>
@@ -71,7 +71,7 @@ export function HeroSection() {
               </span>
               <span>
                 <ShieldCheck size={13} color="var(--leaf)" />
-                113 项自动测试 + 双 Chromium 真机验证
+                134 项自动测试 + 双 Chromium 真机验证
               </span>
             </div>
           </div>

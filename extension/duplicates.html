@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>重复标签整理 · TabOOM</title>
+  <title>智能去重 · TabOOM</title>
   <link rel="icon" href="icon32.png">
   <link rel="stylesheet" href="duplicates.css">
   <script type="module" src="duplicates-page.js"></script>
@@ -11,29 +11,84 @@
 <body>
   <main>
     <header>
-      <img src="icon48.png" width="36" height="36" alt="TabOOM">
-      <div><h1>重复标签整理</h1><span id="profile"></span></div>
-      <button id="scan" disabled>重新扫描</button>
+      <img src="icon48.png" width="40" height="40" alt="TabOOM">
+      <div><h1>智能去重</h1><span id="profile"></span></div>
+      <div class="actions">
+        <button id="scan">仅扫描</button>
+        <button id="pause-scan" hidden>暂停扫描</button>
+        <button id="cancel-scan" hidden>取消扫描</button>
+        <button id="export-scan" disabled>导出扫描 JSON</button>
+        <button id="archive-all" disabled>归档全部标签</button>
+      </div>
     </header>
-    <p>仅比较当前个人资料中完整网址相同的普通网页。勾选要关闭的标签，每组至少留一个。点击标签标题可查看原网页。</p>
+    <div id="status" role="status" aria-live="polite"></div>
+    <section id="overview" hidden aria-label="扫描统计">
+      <div class="inventory">
+        <span>当前标签页 <b id="tab-count"></b></span>
+        <span>可分析网页 <b id="total"></b></span>
+        <span id="window-count"></span>
+        <span class="local">本机扫描 · 不上传网址，不调用 AI</span>
+      </div>
+      <div class="metrics">
+        <div>
+          <span>唯一完整网址</span><strong id="unique"></strong>
+          <small>按原网址去重</small>
+        </div>
+        <div>
+          <span>独立内容估计</span><strong id="distinct"></strong>
+          <small>待确认项分开计数</small>
+        </div>
+        <div>
+          <span>受保护或不可分析</span><strong id="protected"></strong>
+          <small>包括特殊页面和保护项</small>
+        </div>
+        <div>
+          <span>按勾选预计保留</span><strong id="remaining"></strong>
+          <small id="remaining-total"></small>
+        </div>
+        <button id="view-details" aria-controls="cleanup"><span id="view-label">查看重复详情</span> <span aria-hidden="true">↓</span></button>
+      </div>
+      <div class="levels" aria-label="按识别结果查看链接">
+        <button data-level="exact"><span>完全重复</span><b id="extra"></b> 个副本</button>
+        <button data-level="content"><span>相同内容</span><b id="content-extra"></b> 个额外网址</button>
+        <button data-level="similar"><span>疑似重复</span><b id="suspected"></b> 组待确认</button>
+        <button data-level="distinct"><span>独立保留</span><b id="independent"></b> 个网页</button>
+      </div>
+    </section>
     <div class="notice" id="access" hidden>
-      <span>部分网页无法检查草稿，已保留。可授权扩展检查普通网站，再重新扫描。</span>
+      <span>部分网页无法检查草稿，已保留。授权后可重新检查。</span>
       <button id="grant">授权并重新扫描</button>
     </div>
     <div id="receipt" hidden>
       <span id="saved"></span><button id="restore">重新打开上次关闭的标签</button>
+      <details id="positions" hidden>
+        <summary id="positions-label"></summary>
+        <div id="position-list"></div>
+      </details>
     </div>
-    <div id="status" role="status" aria-live="polite"></div>
     <section id="review" hidden>
-      <div class="toolbar">
-        <div><strong id="stats"></strong><div id="counts"></div></div>
-        <div class="actions">
-          <button id="suggest">按建议选择</button>
-          <button id="clear">清空选择</button>
-          <button id="archive-all">归档全部标签</button>
-          <button id="submit" class="primary" disabled>归档并关闭</button>
+      <section class="hints" aria-labelledby="hint-title">
+        <div class="hint-controls">
+          <h2 id="hint-title">网站明细</h2>
+          <label>网站 <select id="site"></select></label>
+          <label>查看 <select id="kind">
+            <option value="breakdown">全部网址</option>
+            <option value="exact">完全重复</option>
+            <option value="content">相同内容</option>
+            <option value="similar">疑似重复</option>
+            <option value="distinct">独立保留</option>
+            <option value="shop">小铺链接</option>
+          </select></label>
+          <span id="hint-count" role="status"></span>
         </div>
-      </div>
+        <p id="hint-note"></p>
+        <div id="hints"></div>
+        <div class="similarity">
+          <button id="similarity" aria-pressed="false" aria-controls="cross-results">查找跨站相似内容</button>
+          <span id="cross-note">可选 · 仅在本机比较标题，结果仅供参考</span>
+        </div>
+        <div id="cross-results" hidden></div>
+      </section>
       <div id="archive-receipt" hidden>
         <span id="archive-saved"></span>
         <button id="open-dedup" class="primary" aria-expanded="false" aria-controls="reopen-panel">打开去重后的标签页</button>
@@ -65,11 +120,29 @@
           <button id="reopen-start" class="primary">打开第一批</button>
         </div>
       </section>
-      <div id="empty" hidden>没有发现重复网址</div>
-      <div id="groups"></div>
+      <section id="cleanup" aria-labelledby="cleanup-title" tabindex="-1">
+        <div class="section-title">
+          <h2 id="cleanup-title">重复详情</h2>
+          <div class="switch" role="group" aria-label="选择整理范围">
+            <button id="exact-mode" aria-pressed="true">完全重复</button>
+            <button id="content-mode" aria-pressed="false">相同内容</button>
+          </div>
+        </div>
+        <p id="scope-note"></p>
+        <div class="toolbar">
+          <div><strong id="stats"></strong><div id="counts"></div></div>
+          <div class="actions">
+            <button id="suggest">按建议选择</button>
+            <button id="clear">清空选择</button>
+            <button id="submit" class="primary" disabled>归档并去重</button>
+          </div>
+        </div>
+        <div id="empty" hidden></div>
+        <div id="groups"></div>
+      </section>
     </section>
   </main>
-  <dialog aria-labelledby="confirm-title">
+  <dialog aria-labelledby="confirm-title" aria-describedby="description">
     <h2 id="confirm-title"></h2>
     <p id="description"></p>
     <form method="dialog" class="actions">

@@ -34,6 +34,8 @@ export type WindowPreview = {
 
 export type ProfileHeartbeat = {
   "windows"?: Array<WindowPreview>;
+  "windowChanges"?: Array<WindowPreview>;
+  "removedWindowIds"?: Array<number>;
 };
 
 export type ProfileWindows = {

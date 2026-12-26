@@ -1,17 +1,17 @@
 import http from 'node:http';
-import {randomUUID} from 'node:crypto';
+import {createHash,randomBytes,randomUUID} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {Repository} from './repository.mjs';
 import {CommandService,validateCommandPayload,assertProfileId} from './commands.mjs';
 import {SummaryJobs} from './jobs.mjs';
 import {extractSummary} from '../extension/summary.js';
-import {authenticate,hashToken,newProfileToken,allowedOrigins} from './auth.mjs';
+import {authenticate,hashToken,newProfileToken,allowedOrigins,newNonce,sessionProof,EXTENSION_ORIGIN} from './auth.mjs';
 import {handleRequest as launchProfile} from '../helper/host.mjs';
 
-export const VERSION='0.1.0';
+export const VERSION='0.2.0';
 const BODY_LIMIT=32*1024*1024;
 const own=(o,k)=>Object.hasOwn(o,k);
-function fail(status,message,code='INVALID_REQUEST'){throw Object.assign(new Error(message),{status,code});}
+function fail(status,message,code='INVALID_REQUEST',headers){throw Object.assign(new Error(message),{status,code,...(headers?{headers}:{})});}
 function fields(value,keys){
   if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).some(k=>!keys.includes(k)))fail(400,'Invalid request fields');
   return value;
@@ -93,9 +93,10 @@ function pageResults(library){
 }
 
 /** Local API. Profile agents are the only code allowed to perform browser actions. */
-export function createApplication({dbPath,controllerToken,models=[],uiOrigins=[],runner,launcher=launchProfile,concurrency=1,log=()=>{}}){
+export function createApplication({dbPath,controllerToken,models=[],uiOrigins=[],runner,launcher=launchProfile,concurrency=1,maxDbBytes,rateLimits,pairingTtlMs=120_000,log=()=>{}}){
   if(typeof controllerToken!=='string'||controllerToken.length<32)throw new Error('A controller token of at least 32 characters is required');
-  const repository=new Repository({dbPath});
+  if(!Number.isSafeInteger(pairingTtlMs)||pairingTtlMs<1||pairingTtlMs>120_000)throw new Error('Pairing ticket lifetime must be between 1 and 120000 ms');
+  const repository=new Repository({dbPath,maxDbBytes});
   const modelMap=new Map((models instanceof Map?[...models.values()]:models).map(m=>[m.id,{...m}]));
   let commands,jobs,origins;
   try {
@@ -104,11 +105,55 @@ export function createApplication({dbPath,controllerToken,models=[],uiOrigins=[]
     origins=allowedOrigins(uiOrigins);
   } catch(error) { repository.close();throw error; }
   const controllerHash=hashToken(controllerToken);
+  /**
+   * Per-credential request budgets. The archive API is local, but a stolen
+   * Profile token previously had no ceiling on paid model calls or disk growth.
+   */
+  const budgets={general:900,batches:240,jobs:30,...(rateLimits||{})};
+  const counters=new Map();
+  function spend(key,limit,now=Date.now()){
+    if(!Number.isInteger(limit)||limit<1)return;
+    const current=counters.get(key);
+    if(!current||now>=current.reset){
+      counters.set(key,{count:1,reset:now+60_000});
+      return;
+    }
+    if(++current.count>limit){
+      const retry=Math.max(1,Math.ceil((current.reset-now)/1000));
+      fail(429,'Too many requests','RATE_LIMITED',{'Retry-After':String(retry)});
+    }
+  }
   // Live previews are short-lived, separate from the durable archive.
   const previews=new Map();
+  // One-use, short-lived capabilities let the already-authenticated console
+  // pair the Extension currently open in that browser. Controller credentials
+  // never cross the page-to-extension bridge.
+  const pairings=new Map();
   function forgetPreview(id){
     clearTimeout(previews.get(id)?.timer);
     previews.delete(id);
+  }
+  function storePreview(id,windows){
+    const previous=previews.get(id);
+    clearTimeout(previous?.timer);
+    const data={profileId:id,updatedAt:Math.max(Date.now(),(previous?.data.updatedAt??0)+1),windows};
+    const timer=setTimeout(()=>forgetPreview(id),90_000).unref();
+    previews.set(id,{data,timer});
+    return data;
+  }
+  function renewPreview(id){
+    const preview=previews.get(id);
+    if(!preview)return false;
+    clearTimeout(preview.timer);
+    preview.timer=setTimeout(()=>forgetPreview(id),90_000).unref();
+    return true;
+  }
+  // A rotating challenge lets the console prove it is talking to a real TabOOM
+  // instance before it releases the controller token to that address.
+  let challenge={value:newNonce(),expiresAt:0};
+  function currentChallenge(now=Date.now()){
+    if(now>=challenge.expiresAt){challenge={value:newNonce(),expiresAt:now+30_000};}
+    return challenge.value;
   }
   let stopping=false,started=false,closed=false;
   const server=http.createServer(async(req,res)=>{
@@ -135,6 +180,12 @@ export function createApplication({dbPath,controllerToken,models=[],uiOrigins=[]
       commands.expire();const cmd=commands.get(id);
       if(!cmd)fail(404,'Command not found','COMMAND_NOT_FOUND');authorized(auth,cmd.profileId);return cmd;
     };
+    const rateLimit=(auth,method,path)=>{
+      const principal=auth.role+':'+(auth.role==='profile'?auth.profileId:'');
+      spend(principal,budgets.general);
+      if(method==='POST'&&path==='/api/v1/batches')spend(principal+':batches',budgets.batches);
+      if(method==='POST'&&path==='/api/v1/summary-jobs')spend(principal+':jobs',budgets.jobs);
+    };
     const idempotency=()=>{
       const key=req.headers['idempotency-key'];
       if(typeof key!=='string'||!/^[A-Za-z0-9_.:-]{1,128}$/.test(key))fail(400,'A 1 to 128 character Idempotency-Key header is required','IDEMPOTENCY_KEY_REQUIRED');
@@ -152,23 +203,65 @@ export function createApplication({dbPath,controllerToken,models=[],uiOrigins=[]
       }
       if(req.method==='OPTIONS'){
         res.setHeader('Access-Control-Allow-Methods','GET,POST,PATCH,DELETE,OPTIONS');
-        res.setHeader('Access-Control-Allow-Headers','Authorization,Content-Type,Idempotency-Key');
+        res.setHeader('Access-Control-Allow-Headers','Authorization,Content-Type,Idempotency-Key,If-None-Match');
         res.setHeader('Access-Control-Max-Age','600');res.writeHead(204);res.end();return;
       }
       const url=new URL(req.url,'http://127.0.0.1'),path=url.pathname,method=req.method;
-      if(method==='GET'&&path==='/health'){respond(200,{status:stopping?'stopping':'ok',version:VERSION});return;}
+      const auth=authenticate(req.headers.authorization,controllerHash,repository);
+      if(method==='GET'&&path==='/health'){
+        const nonce=currentChallenge();
+        respond(200,{status:stopping?'stopping':'ok',version:VERSION,nonce,proof:sessionProof(controllerToken,nonce)});return;
+      }
       if(method==='GET'&&path==='/openapi.json'){
+        if(!auth){res.setHeader('WWW-Authenticate','Bearer');fail(401,'A valid bearer token is required','UNAUTHORIZED');}
+        controller(auth);
         res.setHeader('Content-Type','application/json; charset=utf-8');
         res.end(readFileSync(new URL('./openapi.json',import.meta.url)));return;
       }
+      if(method==='POST'&&path==='/api/v1/pairings/redeem'){
+        if(stopping)fail(503,'Server is stopping','SERVER_STOPPING');
+        spend('pairings:redeem',60);
+        if(origin && origin!==EXTENSION_ORIGIN)fail(403,'Use the browser extension to pair','EXTENSION_REQUIRED');
+        queryOnly(url,[]);
+        const data=fields(await readBody(req),['ticket']);
+        if(typeof data.ticket!=='string'||!/^[-_A-Za-z0-9]{43}$/.test(data.ticket))fail(400,'Invalid pairing ticket','PAIRING_TICKET_INVALID');
+        const pairing=pairings.get(data.ticket);
+        pairings.delete(data.ticket);
+        if(!pairing||pairing.expiresAt<=Date.now())fail(410,'Pairing ticket expired. Start pairing again from the local console.','PAIRING_TICKET_EXPIRED');
+        if(repository.getProfile(pairing.id))fail(409,'This browser Profile is already registered. Reconnect it from the browser settings page.','PROFILE_ALREADY_REGISTERED');
+        const profile=repository.registerProfile(pairing);
+        const token=newProfileToken(profile.id);
+        repository.setAuthHash(profile.id,hashToken(token));
+        respond(201,{profile,token});return;
+      }
       if(!path.startsWith('/api/v1/'))fail(404,'Route not found','NOT_FOUND');
-      const auth=authenticate(req.headers.authorization,controllerHash,repository);
       if(!auth){res.setHeader('WWW-Authenticate','Bearer');fail(401,'A valid bearer token is required','UNAUTHORIZED');}
       if(stopping)fail(503,'Server is stopping','SERVER_STOPPING');
+      rateLimit(auth,method,path);
       if(method==='GET'&&path==='/api/v1/capabilities'){
         respond(200,{apiVersion:'v1',archive:{maxBodyBytes:BODY_LIMIT,maxWindows:100,maxTabs:2000,maxTextCharsPerTab:120000},
           restore:{originalProfileOnly:true,states:['queued','leased','started','succeeded','failed','cancelled','unknown'],automaticRetryAfterStart:false},
           summaries:{maxInputChars:16000,concurrency,automaticPaidRetry:false},storage:{local:true,engine:'SQLite',textLoadedOnDemand:true}});return;
+      }
+      if(method==='POST'&&path==='/api/v1/session/verify'){
+        controller(auth);
+        const data=fields(await readBody(req),['challenge']);
+        if(typeof data.challenge!=='string'||!/^[A-Za-z0-9_-]{16,128}$/.test(data.challenge))fail(400,'A 16 to 128 character base64url challenge is required','INVALID_CHALLENGE');
+        respond(200,{verified:true,nonce:currentChallenge(),proof:sessionProof(controllerToken,data.challenge)});return;
+      }
+      if(method==='POST'&&path==='/api/v1/pairings'){
+        queryOnly(url,[]);
+        controller(auth);
+        const data=fields(await readBody(req),['id','browser','name','directory']);
+        const id=assertProfileId(data.id);
+        if(!['Chrome','Edge'].includes(data.browser)||typeof data.name!=='string'||!data.name.trim()||data.name.trim().length>100
+          ||typeof (data.directory??'')!=='string'||((data.directory??'')&&!/^(Default|Profile [1-9]\d*)$/.test(data.directory)))fail(400,'Invalid pairing Profile','PAIRING_PROFILE_INVALID');
+        if(repository.getProfile(id))fail(409,'This browser Profile is already registered. Use browser settings to reconnect it.','PROFILE_ALREADY_REGISTERED');
+        for(const [ticket,item] of pairings)if(item.expiresAt<=Date.now()||item.id===id)pairings.delete(ticket);
+        if(pairings.size>=256)fail(429,'Too many active pairing requests. Wait a minute and try again.','PAIRING_LIMIT_REACHED');
+        const ticket=randomBytes(32).toString('base64url'),expiresAt=Date.now()+pairingTtlMs;
+        pairings.set(ticket,{id,browser:data.browser,name:data.name.trim(),directory:data.directory??'',expiresAt});
+        respond(201,{ticket,profileId:id,expiresAt});return;
       }
       if(method==='POST'&&path==='/api/v1/profiles'){
         controller(auth);const data=fields(await readBody(req),['id','browser','name','directory']);
@@ -183,8 +276,14 @@ export function createApplication({dbPath,controllerToken,models=[],uiOrigins=[]
         queryOnly(url,['profileId']);
         const target=scoped(auth,url);
         if(target)assertProfileId(target);
-        respond(200,[...previews.values()].map(item=>item.data)
-          .filter(item=>!target||item.profileId===target));return;
+        const items=[...previews.values()].map(item=>item.data)
+          .filter(item=>!target||item.profileId===target).sort((a,b)=>a.profileId.localeCompare(b.profileId));
+        const revision=items.map(item=>item.profileId+':'+item.updatedAt).join('|');
+        const etag='"'+createHash('sha256').update(revision).digest('base64url')+'"';
+        res.setHeader('ETag',etag);
+        res.setHeader('Access-Control-Expose-Headers','X-Request-Id,ETag');
+        if(req.headers['if-none-match']===etag){res.statusCode=304;res.setHeader('X-Request-Id',requestId);res.end();return;}
+        respond(200,items);return;
       }
       let match=/^\/api\/v1\/profiles\/([^/]+)(?:\/(token|heartbeat|wake|commands\/claim))?$/.exec(path);
       if(match){
@@ -208,15 +307,33 @@ export function createApplication({dbPath,controllerToken,models=[],uiOrigins=[]
         }
         if(method==='POST'&&['heartbeat','commands/claim'].includes(action)){
           if(auth.role!=='profile')fail(403,'A Profile credential is required','PROFILE_CREDENTIAL_REQUIRED');
-          const body=fields(await readBody(req),action==='heartbeat'?['windows']:[]);
+          const body=fields(await readBody(req),action==='heartbeat'?['windows','windowChanges','removedWindowIds']:[]);
+          if(own(body,'windows')&&(own(body,'windowChanges')||own(body,'removedWindowIds')))fail(400,'Send either a full preview or window changes');
           if(own(body,'windows')){
             validateWindows(body.windows);
-            forgetPreview(id);
-            const data={profileId:id,updatedAt:Date.now(),windows:body.windows};
-            previews.set(id,{data,timer:setTimeout(()=>forgetPreview(id),90_000).unref()});
-          }
+            storePreview(id,body.windows);
+          }else if(own(body,'windowChanges')||own(body,'removedWindowIds')){
+            const changes=body.windowChanges??[],removed=body.removedWindowIds??[];
+            validateWindows(changes);
+            if(!Array.isArray(removed)||removed.length>1000||removed.some(value=>!Number.isSafeInteger(value)||value<0)
+              ||new Set(removed).size!==removed.length)fail(400,'Invalid removed window IDs');
+            const previous=previews.get(id);
+            if(previous){
+              const changedIds=new Set(changes.map(win=>win.id));
+              if(removed.some(windowId=>changedIds.has(windowId)))fail(400,'A window cannot be changed and removed together');
+              const byId=new Map(previous.data.windows.map(win=>[win.id,win]));
+              for(const windowId of removed)byId.delete(windowId);
+              for(const win of changes)byId.set(win.id,win);
+              const windows=[...byId.values()];
+              validateWindows(windows);
+              storePreview(id,windows);
+            }else renewPreview(id);
+          }else renewPreview(id);
           repository.touchProfile(id);
-          respond(200,action==='heartbeat'?repository.getProfile(id):commands.claim(id));return;
+          if(action==='heartbeat'){
+            respond(200,{...repository.getProfile(id),previewKnown:previews.has(id)});return;
+          }
+          respond(200,commands.claim(id));return;
         }
       }
       if(method==='POST'&&path==='/api/v1/batches'){
@@ -255,7 +372,10 @@ export function createApplication({dbPath,controllerToken,models=[],uiOrigins=[]
         respond(200,{items:sites.slice(0,limitOf(url)),total:sites.length});return;
       }
       if(method==='GET'&&path==='/api/v1/models'){
-        queryOnly(url,[]);respond(200,[...modelMap.values()].map(m=>({id:m.id,provider:m.provider,model:m.model,origin:new URL(m.endpoint).origin,credentialConfigured:!!m.apiKey})));return;
+        // A Profile agent needs the model list to queue work, not the operator's
+        // provider topology. Endpoint origins stay controller-only.
+        queryOnly(url,[]);respond(200,[...modelMap.values()].map(m=>({id:m.id,provider:m.provider,model:m.model,
+          ...(auth.role==='controller'?{origin:new URL(m.endpoint).origin}:{}),credentialConfigured:!!m.apiKey})));return;
       }
       if(method==='POST'&&path==='/api/v1/summary-jobs'){
         const data=fields(await readBody(req),['batchId','windowId','tabId','modelId']),batch=batchFor(auth,data.batchId);
@@ -311,6 +431,7 @@ export function createApplication({dbPath,controllerToken,models=[],uiOrigins=[]
       if(res.headersSent){res.destroy();return;}
       const status=Number.isInteger(error.status)&&error.status>=400&&error.status<=599?error.status:500;
       if(status===500)log({code:'INTERNAL_ERROR',requestId});
+      if(error.headers&&typeof error.headers==='object')for(const [name,value] of Object.entries(error.headers))res.setHeader(name,value);
       res.statusCode=status;res.setHeader('Content-Type','application/json; charset=utf-8');res.setHeader('X-Request-Id',requestId);
       res.end(JSON.stringify({error:{code:error.code||(status===500?'INTERNAL_ERROR':'INVALID_REQUEST'),message:status===500?'Internal server error':error.message},requestId}));req.resume();
     }
@@ -327,6 +448,7 @@ export function createApplication({dbPath,controllerToken,models=[],uiOrigins=[]
       if(closed)return;closed=true;
       stopping=true;if(started)await new Promise(resolve=>server.close(resolve));
       for(const id of previews.keys())forgetPreview(id);
+      pairings.clear();
       jobs.stop();repository.close();
     }
   };

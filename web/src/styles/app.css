@@ -2420,3 +2420,17 @@ a:hover {
     display: none;
   }
 }
+
+.live-profile-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 20px;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.live-profile-row + .live-profile-row { border-top: 1px solid var(--border-subtle); }
+.live-profile-row .row-wrap { gap: 16px; }

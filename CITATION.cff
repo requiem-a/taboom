@@ -1,0 +1,29 @@
+cff-version: 1.2.0
+message: "If you use TabOOM in an article, paper or dataset, please cite this repository."
+title: "TabOOM: Local-first multi-profile tab archiver for Chrome and Edge"
+abstract: >-
+  TabOOM is an open-source, local-first tab manager and tab archiver for Chrome
+  and Edge. It saves open windows and tabs from multiple browser profiles into a
+  private SQLite database, provides full-text search over saved pages, and
+  restores pages to the original profile, window and tab order. It has no
+  account system, cloud sync or telemetry; AI summaries are optional and use a
+  user-configured model endpoint.
+type: software
+authors:
+  - name: "TabOOM contributors"
+repository-code: "https://github.com/requiem-a/taboom"
+url: "https://github.com/requiem-a/taboom"
+license: MIT
+version: 0.1.0
+date-released: 2026-12-20
+keywords:
+  - browser extension
+  - tab manager
+  - tab archiver
+  - session restore
+  - local-first
+  - Chrome
+  - Microsoft Edge
+  - SQLite
+  - Node.js
+  - Manifest V3

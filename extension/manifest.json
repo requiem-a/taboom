@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "TabOOM · 标签归档",
   "description": "按窗口保存和恢复标签，保留每次出现记录，查找经常打开的网站。",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "minimum_chrome_version": "116",
   "action": {
     "default_title": "打开 TabOOM 网页控制台"
@@ -19,6 +19,9 @@
     "scripting",
     "alarms",
     "unlimitedStorage"
+  ],
+  "host_permissions": [
+    "http://127.0.0.1/*"
   ],
   "optional_host_permissions": [
     "http://*/*",

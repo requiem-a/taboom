@@ -1,3 +1,4 @@
+import { windowCounts } from '../api/windowCounts';
 import type { LiveWindows } from '../api/useOpenWindows';
 import { RefreshWindows, WindowList } from '../components/WindowList';
 import { BrowserIcon } from '../components/ui';
@@ -26,7 +27,7 @@ export function WindowsView({ ctx, live }: ViewProps & { live: LiveWindows }) {
       )}
       {profiles.map(profile => {
         const report = live.reports?.find(item => item.profileId === profile.id);
-        const count = report?.windows.reduce((sum, win) => sum + win.tabs.length, 0);
+        const counts = report && windowCounts(report.windows);
         return (
           <section key={profile.id} className="card" aria-label={`${profile.browser} · ${profile.name}`}>
             <div className="card-header">
@@ -34,8 +35,8 @@ export function WindowsView({ ctx, live }: ViewProps & { live: LiveWindows }) {
                 <BrowserIcon browser={profile.browser} size={26} />
                 <div>
                   <h2 className="card-title">{profile.browser} · {profile.name}</h2>
-                  {report && <p className="card-subtitle">
-                    {report.windows.length} 个窗口 · {count} 个可归档网页 · {formatRelativeTime(report.updatedAt)}更新
+                  {report && counts && <p className="card-subtitle">
+                    {counts.windows} 个窗口 · {counts.total.toLocaleString()} 个标签页 · {counts.eligible.toLocaleString()} 个可归档网页 · {formatRelativeTime(report.updatedAt)}更新
                   </p>}
                 </div>
               </div>
@@ -46,7 +47,7 @@ export function WindowsView({ ctx, live }: ViewProps & { live: LiveWindows }) {
                       '在该浏览器的 TabOOM 扩展选项中点击「整理重复标签」。更新扩展后请重新加载扩展并刷新控制台。');
                   }
                 }}><CopyCheck size={15} />整理重复标签</button>
-                <button className="btn btn-primary btn-sm" disabled={!count || live.error}
+                <button className="btn btn-primary btn-sm" disabled={!counts?.eligible || live.error}
                   onClick={() => ctx.openCaptureModal(profile.id)}>选择多个窗口</button>
               </div>
             </div>

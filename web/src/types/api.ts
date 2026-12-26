@@ -47,6 +47,12 @@ export interface ProfileWindows {
   windows: WindowPreview[];
 }
 
+export interface ProfileHeartbeat {
+  windows?: WindowPreview[];
+  windowChanges?: WindowPreview[];
+  removedWindowIds?: number[];
+}
+
 export interface ProfileInput {
   id: string;
   name: string;
@@ -310,11 +316,28 @@ export interface Capabilities {
 export interface HealthResponse {
   status: 'ok' | 'stopping';
   version: string;
+  /** Short-lived challenge the server rotates every 30 seconds. */
+  nonce: string;
+  /** HMAC-SHA256(controller token, 'taboom-session-v1:' + nonce), base64url. */
+  proof: string;
 }
 
 export interface ProfileCreateResponse {
   profile: Profile;
   token?: string;
+}
+
+export interface PairingInput {
+  id: string;
+  browser: BrowserType;
+  name: string;
+  directory?: string;
+}
+
+export interface PairingResponse {
+  ticket: string;
+  profileId: string;
+  expiresAt: number;
 }
 
 export interface TokenRotateResponse {
@@ -378,6 +401,7 @@ export interface TabOomClient {
   listWindows(): Promise<ProfileWindows[]>;
   getProfile(id: string): Promise<Profile>;
   registerProfile(input: ProfileInput): Promise<ProfileCreateResponse>;
+  createPairing(input: PairingInput): Promise<PairingResponse>;
   updateProfile(id: string, patch: ProfilePatch): Promise<Profile>;
   rotateProfileToken(id: string): Promise<TokenRotateResponse>;
   wakeProfile(id: string): Promise<WakeResponse>;

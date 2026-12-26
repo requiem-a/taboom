@@ -26,7 +26,7 @@ const QUICKSTART_STEPS = [
     id: 'step-3',
     num: 'STEP 03 · WEB UI & EXTENSION',
     title: '启动前端工作台并加载 Profile 扩展',
-    code: `# 启动前端工作台（默认 5173 端口）\ncd web; npm install; npm run dev\n\n# 运行全量自动化验证（113 项测试）\nnpm run test:backend; npm test`,
+    code: `# 启动前端工作台（默认 5173 端口）\ncd web; npm install; npm run dev\n\n# 运行全量自动化验证（147 项测试）\nnpm run test:backend; npm test`,
     note: '在需要归档的每个 Chrome/Edge Profile 加载 extension/ 目录（固定扩展 ID：idmhanbmflcepmihpaclmdiaekddehhm）。'
   }
 ]
@@ -78,7 +78,7 @@ export function ApiQuickstartSection() {
           <div>
             <div className="folio-tag">
               <span className="folio-tag__num">§ 03</span>
-              <span>POWERSHELL QUICKSTART &amp; 33-ENDPOINT OPENAPI 3.1</span>
+              <span>POWERSHELL QUICKSTART &amp; 35-ENDPOINT OPENAPI 3.1</span>
             </div>
             <h2 className="section-title">
               三步在本机跑起来，
@@ -87,8 +87,8 @@ export function ApiQuickstartSection() {
             </h2>
           </div>
           <p className="section-lead">
-            后端仅依赖 Node.js 22.22+ 内置模块，无需安装任何 npm 包。服务启动后可通过{' '}
-            <code className="mono">GET /openapi.json</code> 获取完整 33 个操作定义，并复用仓库内{' '}
+            后端仅依赖 Node.js 22.22+ 内置模块，无需安装任何 npm 包。携带控制端令牌请求{' '}
+            <code className="mono">GET /openapi.json</code> 可获取完整 35 个操作定义，并复用仓库内{' '}
             <code className="mono">server/api-types.d.ts</code>。
           </p>
         </div>
@@ -122,7 +122,7 @@ export function ApiQuickstartSection() {
           })}
         </div>
 
-        {/* Interactive 33-Endpoint OpenAPI 3.1 Directory */}
+        {/* Interactive 35-Endpoint OpenAPI 3.1 Directory */}
         <div id="api-contract" className="api-box">
           <div className="api-toolbar">
             <div className="domain-tabs" role="tablist" aria-label="API 领域分类">

@@ -102,6 +102,20 @@ test('live previews are temporary, scoped by Profile and independent of archives
   assert.equal(mine[0].profileId, a.id);
   assert.ok(mine[0].updatedAt > 0);
   assert.deepEqual(mine[0].windows, [win]);
+  const etag = (await f.request('/api/v1/windows')).headers.get('etag');
+  const unchanged = await fetch(f.origin + '/api/v1/windows', { headers: {
+    Authorization: `Bearer ${f.controllerToken}`, 'If-None-Match': etag
+  } });
+  assert.equal(unchanged.status, 304);
+  assert.equal(unchanged.headers.get('etag'), etag);
+  const changed = { ...win, id: 8, focused: false };
+  await f.request(`/api/v1/profiles/${a.id}/heartbeat`, { token: a.token, method: 'POST',
+    body: { windowChanges: [changed], removedWindowIds: [7] } });
+  const incremental = await list(a.token);
+  assert.deepEqual(incremental[0].windows, [changed]);
+  assert.notEqual((await f.request('/api/v1/windows')).headers.get('etag'), etag);
+  await f.request(`/api/v1/profiles/${a.id}/heartbeat`, { token: a.token, method: 'POST',
+    body: { windows: [], windowChanges: [] }, status: 400 });
   assert.equal((await f.request('/api/v1/stats')).data.counts.windows, 0);
   await report(a, []);
   assert.deepEqual((await list(a.token))[0].windows, []);
@@ -121,6 +135,38 @@ test('HTTP uppercase UUID enrollment returns a usable canonical profile credenti
     body:{id:upper,name:'新名称',browser:'Chrome'}})).data;
   assert.equal(reEnrolled.token,undefined);
   assert.equal(reEnrolled.profile.id,upper.toLowerCase());
+});
+
+test('one-use browser pairing tickets bind a Profile and issue its credential only on redemption', async t => {
+  const f = await fixture(t);
+  const id = randomUUID();
+  const input = { id, browser: 'Edge', name: 'Edge 工作', directory: 'Profile 2' };
+  await f.request('/api/v1/pairings', { token: '', method: 'POST', body: input, status: 401 });
+  await f.request('/api/v1/pairings', { method: 'POST', body: { ...input, directory: 'Profile 0' }, status: 400 });
+  const pairing = (await f.request('/api/v1/pairings', { method: 'POST', status: 201, body: input })).data;
+  assert.equal(pairing.profileId, id);
+  assert.match(pairing.ticket, /^[-_A-Za-z0-9]{43}$/);
+  assert.ok(pairing.expiresAt > Date.now());
+  assert.deepEqual((await f.request('/api/v1/profiles')).data, []);
+
+  const redeemed = (await f.request('/api/v1/pairings/redeem', { token: '', method: 'POST', status: 201,
+    headers: { Origin: EXTENSION_ORIGIN }, body: { ticket: pairing.ticket } })).data;
+  assert.equal(redeemed.profile.id, id);
+  assert.equal(redeemed.profile.browser, 'Edge');
+  assert.equal(redeemed.profile.name, 'Edge 工作');
+  assert.ok(redeemed.token.startsWith(`tp_${id}.`));
+  assert.equal((await f.request('/api/v1/profiles', { token: redeemed.token })).data[0].id, id);
+  await f.request('/api/v1/pairings/redeem', { token: '', method: 'POST', body: { ticket: pairing.ticket }, status: 410 });
+  await f.request('/api/v1/pairings', { method: 'POST', body: input, status: 409 });
+});
+
+test('browser pairing tickets expire and cannot be redeemed by another Profile twice', async t => {
+  const f = await fixture(t, { pairingTtlMs: 1 });
+  const pairing = (await f.request('/api/v1/pairings', { method: 'POST', status: 201,
+    body: { id: randomUUID(), browser: 'Chrome', name: '短期', directory: '' } })).data;
+  await new Promise(resolve => setTimeout(resolve, 5));
+  await f.request('/api/v1/pairings/redeem', { token: '', method: 'POST', body: { ticket: pairing.ticket }, status: 410 });
+  await f.request('/api/v1/pairings/redeem', { token: '', method: 'POST', body: { ticket: 'invalid' }, status: 400 });
 });
 
 test('HTTP ingest confirms durable data, excludes bodies by default, rejects invalid or cross-profile uploads atomically', async t => {

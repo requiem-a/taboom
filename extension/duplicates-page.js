@@ -4,27 +4,21 @@ import { archiveAllTabs, archiveDuplicates, recommendedIds, scanDuplicates } fro
 import { currentReopenUrls, nextReopenBatch, planReopen, reopenOptions, REOPEN_JOB, REOPEN_PREFS } from './reopen-plan.js';
 import { runReopenBatch } from './reopen-run.js';
 import { getBatch, getBatchMetadata, getSetting, initProfile, setSetting } from './store.js';
+import { DUPLICATE_RULES } from './tab-identity.js';
+import { element, field, renderCrossResults, renderGroups, renderHints, showInventory, showPositions, showSelection, status } from './duplicate-review.js';
+import { findSimilarTitles } from './title-similarity.js';
 
-const field = id => document.getElementById(id);
 const dialog = document.querySelector('dialog');
 const receiptKey = 'lastDuplicateCleanup';
 const sites = { origins: ['http://*/*', 'https://*/*'] };
 let profile, registered, snapshot, receipt;
 let archiveReceipt, reopenArchive, reopenJob, reopenPlan, reopenOpenUrls;
-let selected = new Set();
+let visibleGroups = [], selected = new Set(), recommended = new Set();
 let busy = false;
-
-function status(message = '', error = false) {
-  field('status').textContent = message;
-  field('status').toggleAttribute('data-error', error);
-}
-
-function element(tag, className, text) {
-  const node = document.createElement(tag);
-  node.className = className;
-  node.textContent = text;
-  return node;
-}
+let activeScan;
+let scanPaused = false;
+let scanResumers = new Set();
+let lastSavedProgress = 0;
 
 function confirmAction(title, description, action) {
   field('confirm-title').textContent = title;
@@ -37,97 +31,202 @@ function confirmAction(title, description, action) {
   });
 }
 
-function updateSummary() {
-  const { groups, total, windowCount } = snapshot;
-  const protectedCount = groups.flat().filter(tab => tab.reason).length;
-  field('stats').textContent = windowCount + ' 个窗口 · ' + total + ' 个网页 · ' + groups.length + ' 组重复';
-  field('counts').textContent = protectedCount + ' 个受保护 · 每组至少保留一个';
-  field('submit').textContent = '归档并关闭 ' + selected.size + ' 个';
-  field('submit').disabled = field('clear').disabled = !selected.size;
-  field('suggest').disabled = !groups.length;
-}
-
 function render() {
-  const list = document.createDocumentFragment();
-  for (const group of snapshot.groups) {
-    const card = document.createElement('article');
-    const heading = element('div', 'heading', '');
-    const source = document.createElement('div');
-    source.append(element('strong', '', new URL(group[0].url).hostname), element('div', 'url', group[0].url));
-    heading.append(source, element('span', 'size', group.length + ' 个标签'));
-    card.append(heading);
-    const rows = [];
-    function refreshGroup() {
-      const remaining = group.filter(tab => !selected.has(tab.id)).length;
-      rows.forEach(({ tab, input, badge }) => {
-        input.checked = selected.has(tab.id);
-        input.disabled = Boolean(tab.reason) || (!input.checked && remaining === 1);
-        badge.textContent = tab.reason ? tab.reason + ' · 保护' : input.checked ? '待关闭' : '保留';
-      });
-    }
-    for (const tab of group) {
-      const row = element('div', 'item', '');
-      const input = document.createElement('input');
-      input.type = 'checkbox';
-      const location = '窗口 ' + tab.windowNumber + ' · 标签 ' + (tab.index + 1) + (tab.active ? ' · 活动' : '');
-      input.setAttribute('aria-label', '关闭 ' + location + ' ' + tab.title);
-      input.onchange = () => {
-        if (input.checked) selected.add(tab.id);
-        else selected.delete(tab.id);
-        refreshGroup();
-        updateSummary();
-      };
-      const title = element('button', 'title', tab.title);
-      title.title = '查看原网页 · ' + tab.title;
-      title.onclick = async () => {
-        try {
-          const current = await chrome.tabs.get(tab.id);
-          if (current.windowId !== tab.windowId || current.url !== tab.url) throw new Error();
-          await chrome.windows.update(tab.windowId, { focused: true });
-          await chrome.tabs.update(tab.id, { active: true });
-        } catch { status('标签已移动或关闭，请重新扫描。', true); }
-      };
-      const badge = element('span', 'badge', '');
-      rows.push({ tab, input, badge });
-      row.append(input, element('span', 'location', location), title, badge);
-      card.append(row);
-    }
-    refreshGroup();
-    list.append(card);
+  field('cleanup').hidden = snapshot.mode === 'scan';
+  if (snapshot.mode === 'scan') {
+    field('remaining').textContent = '—';
+    field('remaining-total').textContent = '查看重复详情后估算';
+    field('groups').replaceChildren();
+    field('submit').disabled = true;
+    return;
   }
-  field('groups').replaceChildren(list);
-  field('empty').hidden = Boolean(snapshot.groups.length);
-  updateSummary();
+  renderGroups(snapshot, visibleGroups, selected, () => showSelection(snapshot, visibleGroups, selected, recommended));
 }
 
-async function perform(work) {
+function applySite() {
+  const site = field('site').value;
+  renderHints(snapshot.review);
+  // Discard the previous selection so no hidden site can ever be closed.
+  visibleGroups = snapshot.groups.filter(group => !site || new URL(group[0].url).host === site);
+  recommended = recommendedIds(visibleGroups, snapshot.mode);
+  selected = new Set(recommended);
+  render();
+}
+
+function fillSites() {
+  const previous = field('site').value;
+  const { breakdown } = snapshot.review;
+  field('site').replaceChildren(new Option('所有网站', ''), ...breakdown.map(({ site, total }) =>
+    new Option(site + ' · ' + total, site)));
+  if (breakdown.some(item => item.site === previous)) field('site').value = previous;
+  renderCrossResults(null);
+  applySite();
+}
+
+function focusDetails() {
+  field('cleanup').focus({ preventScroll: true });
+  field('cleanup').scrollIntoView({ block: 'start' });
+}
+
+async function changeMode(mode) {
+  if (snapshot.mode !== mode) await scan('', mode);
+  requestAnimationFrame(focusDetails);
+}
+
+async function perform(work, { allowCancel = false } = {}) {
   if (busy) return;
   busy = true;
-  document.querySelector('main').inert = true;
+  document.querySelector('main').inert = !allowCancel;
   try { await work(); }
-  catch (error) { status(error.message || '操作未完成，请重新扫描。', true); }
+  catch (error) {
+    if (error?.name === 'AbortError') status('扫描已取消，标签页未更改。');
+    else status(error.message || '操作未完成，请重新扫描。', true);
+    field('status').scrollIntoView({ block: 'nearest' });
+  }
   finally {
     busy = false;
     document.querySelector('main').inert = false;
+    field('cancel-scan').hidden = true;
+    field('pause-scan').hidden = true;
+    activeScan = undefined;
   }
 }
 
-async function scan(message = '') {
+function scanSummary(result) {
+  const protectedTabs = result.tabCount - result.total + result.review.breakdown.reduce((sum, site) =>
+    sum + site.entries.reduce((count, entry) => count + entry.copies.filter(tab => tab.reason).length, 0), 0);
+  return {
+    totalTabs: result.tabCount,
+    analyzableTabs: result.total,
+    uniqueUrls: result.review.unique,
+    distinctContent: result.review.distinct,
+    suspectedGroups: result.review.suspected.length,
+    protectedTabs,
+    durationMs: Math.round(result.metrics.totalMs),
+    ruleVersion: DUPLICATE_RULES.version,
+    scannedAt: Date.now()
+  };
+}
+
+function exportScan() {
+  if (!snapshot) return;
+  const annotations = new Map();
+  for (const [level, groups] of [['confirmed-content', snapshot.review.content], ['suspected', snapshot.review.suspected]]) {
+    groups.forEach((group, index) => group.entries.forEach(entry => entry.copies.forEach(tab => {
+      annotations.set(tab.id, {
+        confidence: level === 'suspected' ? entry.info.tentative ? 'unverified-route' : 'title-match' :
+          entry.info.kind === 'topic' ? 'topic-id-match' : 'allowlisted-tracking-match',
+        groupId: level + ':' + index + ':' + entry.site,
+        reason: group.reason
+      });
+    })));
+  }
+  const result = {
+    format: 'taboom-duplicate-scan', version: 1,
+    profile: { id: profile.id, name: profile.name, browser: browserName() },
+    rules: DUPLICATE_RULES,
+    metrics: scanSummary(snapshot),
+    tabs: snapshot.review.breakdown.flatMap(site => site.entries.flatMap(entry => entry.copies.map(tab => {
+      const annotation = annotations.get(tab.id);
+      return {
+        id: tab.id, windowId: tab.windowId, windowNumber: tab.windowNumber, index: tab.index,
+        url: tab.url, title: tab.title, pinned: tab.pinned, active: tab.active, audible: tab.audible,
+        confidence: entry.copies.length > 1 ? 'exact-url' : annotation?.confidence ??
+          (tab.reason ? 'protected' : 'independent'),
+        groupId: entry.copies.length > 1 ? 'exact:' + entry.site + ':' + entry.copies[0].url : annotation?.groupId,
+        reason: annotation?.reason ?? entry.info.label,
+        protectedReason: tab.reason || undefined,
+        selectedForCleanup: selected.has(tab.id)
+      };
+    })))
+  };
+  const blobUrl = URL.createObjectURL(new Blob([JSON.stringify(result, null, 2)], { type: 'application/json' }));
+  const anchor = document.createElement('a');
+  anchor.href = blobUrl;
+  anchor.download = 'taboom-duplicate-scan-' + new Date(result.metrics.scannedAt).toISOString().replace(/[:.]/g, '-') + '.json';
+  anchor.click();
+  setTimeout(() => URL.revokeObjectURL(blobUrl), 30_000);
+}
+
+async function scan(message = '', mode = 'exact') {
+  location.hash = mode === 'scan' ? 'scan' : mode === 'content' ? 'content' : '';
+  activeScan = new AbortController();
+  scanPaused = false;
+  scanResumers = new Set();
+  lastSavedProgress = 0;
+  let checkpointWrite = Promise.resolve();
+  field('cancel-scan').hidden = false;
+  field('pause-scan').hidden = mode === 'scan';
+  field('pause-scan').textContent = '暂停扫描';
+  field('export-scan').disabled = true;
+  field('overview').hidden = true;
+  field('archive-all').disabled = true;
   field('review').hidden = field('access').hidden = field('receipt').hidden = true;
   field('archive-receipt').hidden = field('reopen-panel').hidden = true;
   field('open-dedup').setAttribute('aria-expanded', 'false');
   status('正在扫描当前个人资料…');
   profile = await initProfile(browserName());
+  const scanTab = await chrome.tabs.getCurrent();
+  const progressKey = 'duplicateScanProgress:' + profile.id + ':' + mode + ':' + (scanTab?.id ?? 'current');
+  const savedCheckpoint = (await chrome.storage.session.get(progressKey))[progressKey];
+  const resume = savedCheckpoint?.profileId === profile.id && savedCheckpoint?.mode === mode ? savedCheckpoint : undefined;
+  const resumeResults = new Map((resume?.results ?? []).map(item => [item.id, item]));
+  let activeSignature = resume?.signature;
   registered = (await agentStatus()).enabled;
-  field('profile').textContent = browserName() + ' · ' + profile.name + (registered ? ' · 本机服务与扩展归档' : ' · 仅扩展本地归档');
-  field('scan').disabled = false;
-  snapshot = await scanDuplicates((done, total) => status('检查重复网页的编辑状态 ' + done + ' / ' + total));
-  selected = recommendedIds(snapshot.groups);
-  field('access').hidden = !snapshot.groups.some(group => group.some(t => t.reason === '无法检查'))
+  const displayName = profile.name.startsWith(browserName() + ' ') ? profile.name : browserName() + ' · ' + profile.name;
+  field('profile').textContent = displayName + (registered ? ' · 本机服务与扩展归档' : ' · 仅扩展本地归档');
+  snapshot = await scanDuplicates((done, total) => status((scanPaused ? '已暂停 · ' : '检查重复网页的编辑状态 ') + done + ' / ' + total),
+    { mode, signal: activeScan.signal, checkpoint: resume,
+      waitIfPaused: signal => scanPaused ? new Promise((resolve, reject) => {
+        const resume = () => {
+          scanResumers.delete(resume);
+          signal.removeEventListener('abort', abort);
+          resolve();
+        };
+        const abort = () => {
+          scanResumers.delete(resume);
+          reject(Object.assign(new Error('扫描已取消。'), { name: 'AbortError' }));
+        };
+        scanResumers.add(resume);
+        signal.addEventListener('abort', abort, { once: true });
+      }) : Promise.resolve(),
+      onCheckpoint: async value => {
+        activeSignature = value.signature;
+        checkpointWrite = checkpointWrite.then(() => chrome.storage.session.set({ [progressKey]: {
+          ...value, profileId: profile.id, done: resumeResults.size, updatedAt: Date.now()
+        } })).catch(() => {});
+        await checkpointWrite;
+      },
+      onProgress: async (done, total, entry) => {
+        if (entry?.checkpoint) resumeResults.set(entry.tab.id, entry.checkpoint);
+        if (done === total || done - lastSavedProgress >= 25) {
+          lastSavedProgress = done;
+          checkpointWrite = checkpointWrite.then(() => chrome.storage.session.set({ [progressKey]: {
+            profileId: profile.id, mode, signature: activeSignature,
+            results: [...resumeResults.values()], done, total, updatedAt: Date.now()
+          } })).catch(() => {});
+          await checkpointWrite;
+        }
+      },
+      onInventory: (inventory, metrics) => {
+      showInventory(inventory);
+      status('网址规则统计 ' + Math.round(metrics.windowReadMs + metrics.indexMs) + ' ms · 正在检查编辑状态');
+    } });
+  await checkpointWrite;
+  await chrome.storage.session.remove(progressKey);
+  activeScan = undefined;
+  field('cancel-scan').hidden = true;
+  field('pause-scan').hidden = true;
+  field('export-scan').disabled = false;
+  const summary = scanSummary(snapshot);
+  chrome.runtime.sendMessage({ target: 'taboom.duplicate', action: 'scan-result', profileId: profile.id, summary }).catch(() => {});
+  field('access').hidden = !snapshot.groups.some(group => group.some(t => t.needsAccess))
     || await chrome.permissions.contains(sites);
   receipt = await getSetting(receiptKey);
-  if (receipt?.closed.length) {
+  if (receipt?.closed?.length) {
     field('saved').textContent = '上次整理 · ' + new Date(receipt.at).toLocaleString() + ' · 已关闭 ' + receipt.closed.length + ' 个';
+    const last = await getBatchMetadata(receipt.batchId);
+    showPositions(last?.profileId === profile.id ? last : null, receipt.closed);
     field('receipt').hidden = false;
   }
   archiveReceipt = await getSetting('lastDuplicateFullArchive');
@@ -136,9 +235,15 @@ async function scan(message = '') {
       new Date(archiveReceipt.at).toLocaleString();
     field('archive-receipt').hidden = false;
   }
-  render();
+  fillSites();
+  field('archive-all').disabled = !snapshot.total;
   field('review').hidden = false;
-  status(message);
+  status(mode === 'scan' ? '已完成仅扫描，未读取网页内容。网址统计 ' +
+    Math.round(snapshot.metrics.totalMs) + ' ms。查看重复详情时会重新核对标签和编辑状态。' :
+    message || '扫描完成 · 网址与规则 ' + Math.round(snapshot.metrics.windowReadMs + snapshot.metrics.indexMs) +
+      ' ms · 编辑状态检查 ' + Math.round(snapshot.metrics.inspectionMs) + ' ms · 共 ' +
+      Math.round(snapshot.metrics.totalMs) + ' ms');
+  if (message) field('status').scrollIntoView({ block: 'nearest' });
 }
 
 async function archiveAll() {
@@ -259,17 +364,21 @@ async function stopReopen() {
 
 async function cleanup() {
   const storage = registered ? '本机服务和扩展' : '当前扩展的本地归档（未登记本机服务）';
-  const note = '将网址和标题保存到' + storage + '，确认保存后逐个关闭。仅剩一个标签的窗口可能随之关闭。表单、滚动位置和登录状态无法恢复，请先保存重要内容。';
+  const { mode } = snapshot;
+  const scope = field('site').value || '所有网站';
+  const note = scope + (mode === 'content' ? ' · 相同内容。所选网址可能指向同帖的不同楼层，或包含不同的跟踪参数。' :
+    ' · 完全重复。只关闭完整网址相同的副本。') + '原网址和标题会先保存到' + storage +
+    '。论坛阅读位置会单独记录。关闭最后一个标签时窗口也会关闭。无法恢复表单、精确滚动位置和登录状态。';
   if (!await confirmAction('归档并关闭 ' + selected.size + ' 个标签？', note, '确认归档并关闭')) return;
   const result = await withDuplicateArchive(profile.id, async (commit, connected) => {
     if (registered !== connected) throw new Error('连接状态已变化，请重新扫描。');
-    const outcome = await archiveDuplicates(snapshot.groups, selected, commit,
-      (phase, done, total) => status('正在' + phase + ' ' + done + ' / ' + total));
+    const outcome = await archiveDuplicates(visibleGroups, selected, commit,
+      (phase, done, total) => status('正在' + phase + ' ' + done + ' / ' + total), { mode });
     if (outcome.closed.length) await setSetting(receiptKey, { ...outcome, at: Date.now() });
     return outcome;
   });
   await scan('已关闭 ' + result.closed.length + ' 个，跳过 ' + result.skipped + ' 个。' +
-    (result.skipped ? '页面或保留项已变化，或浏览器未完成关闭。' : ''));
+    (result.skipped ? '页面或保留项已变化，或浏览器未完成关闭。' : ''), mode);
 }
 
 async function restore() {
@@ -291,8 +400,45 @@ async function restore() {
   await scan('已重新打开 ' + count + ' 个标签。');
 }
 
-field('scan').onclick = () => perform(() => scan());
-field('suggest').onclick = () => { selected = recommendedIds(snapshot.groups); render(); };
+field('scan').onclick = () => perform(() => scan('', 'scan'), { allowCancel: true });
+field('cancel-scan').onclick = () => activeScan?.abort();
+field('pause-scan').onclick = () => {
+  if (!activeScan) return;
+  scanPaused = !scanPaused;
+  field('pause-scan').textContent = scanPaused ? '继续扫描' : '暂停扫描';
+  if (!scanPaused) {
+    for (const resume of scanResumers) resume();
+    scanResumers.clear();
+  }
+};
+field('export-scan').onclick = exportScan;
+field('site').onchange = applySite;
+field('kind').onchange = () => renderHints(snapshot.review);
+for (const button of document.querySelectorAll('[data-level]')) {
+  button.onclick = () => {
+    field('kind').value = button.dataset.level;
+    renderHints(snapshot.review);
+    field('kind').focus({ preventScroll: true });
+    field('hint-title').scrollIntoView({ block: 'nearest' });
+  };
+}
+field('similarity').onclick = () => perform(() => {
+  renderCrossResults(field('cross-results').hidden ? findSimilarTitles(snapshot.review) : null);
+});
+field('view-details').onclick = () => perform(() => {
+  const kind = field('kind').value;
+  if (['similar', 'distinct', 'shop'].includes(kind)) {
+    const first = field('hints').querySelector('details');
+    if (first) first.open = true;
+    field('hint-title').scrollIntoView({ block: 'start' });
+    return;
+  }
+  const mode = kind === 'breakdown' ? snapshot.mode : kind;
+  return changeMode(mode === 'scan' ? 'exact' : mode);
+});
+field('exact-mode').onclick = () => perform(() => changeMode('exact'), { allowCancel: true });
+field('content-mode').onclick = () => perform(() => changeMode('content'), { allowCancel: true });
+field('suggest').onclick = () => { selected = new Set(recommended); render(); };
 field('clear').onclick = () => { selected.clear(); render(); };
 field('submit').onclick = () => perform(cleanup);
 field('archive-all').onclick = () => perform(archiveAll);
@@ -308,7 +454,7 @@ field('reopen-pause').onclick = () => {
 };
 field('restore').onclick = () => perform(restore);
 field('grant').onclick = () => perform(async () => {
-  if (await chrome.permissions.request(sites)) await scan();
+  if (await chrome.permissions.request(sites)) await scan('', snapshot.mode);
   else status('没有获得权限，无法检查的页面将保持打开。', true);
-});
-perform(() => scan());
+}, { allowCancel: true });
+perform(() => scan('', location.hash === '#scan' ? 'scan' : location.hash === '#content' ? 'content' : 'exact'), { allowCancel: true });

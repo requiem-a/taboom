@@ -1,11 +1,11 @@
 import { DatabaseSync } from 'node:sqlite';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { pageKey, siteKey } from '../extension/library.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const normalize = value => String(value ?? '').normalize('NFKC').toLowerCase();
-function fail(message, status = 400) { const error = new Error(message); error.status = status; throw error; }
+function fail(message, status = 400, code) { const error = new Error(message); error.status = status; if (code) error.code = code; throw error; }
 function uuid(value) { if (typeof value !== 'string' || !UUID.test(value)) fail('Invalid UUID'); return value.toLowerCase(); }
 function integer(value) { return Number.isSafeInteger(value) && value >= 0; }
 function name(value) { if (typeof value !== 'string' || !value.trim() || value.trim().length > 100) fail('Invalid profile name'); return value.trim(); }
@@ -31,11 +31,16 @@ function publicTab(tab, includeText) {
 /** Local SQLite archive. Every occurrence keeps its original profile/window/tab identity. */
 export class Repository {
   #db;
-  constructor({ dbPath } = {}) {
+  #dbPath;
+  #maxDbBytes;
+  constructor({ dbPath, maxDbBytes } = {}) {
     if (typeof dbPath !== 'string' || !dbPath) fail('dbPath is required');
     if (dbPath !== ':memory:') mkdirSync(path.dirname(path.resolve(dbPath)), { recursive: true });
+    this.#dbPath = dbPath;
+    this.#maxDbBytes = Number.isInteger(maxDbBytes) && maxDbBytes > 0 ? maxDbBytes : 0;
     this.#db = new DatabaseSync(dbPath);
     this.#db.exec(`PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=5000;
+      PRAGMA secure_delete=ON;
       PRAGMA cache_size=-8192; PRAGMA temp_store=FILE;
       CREATE TABLE IF NOT EXISTS profiles (
         id TEXT PRIMARY KEY, name TEXT NOT NULL, browser TEXT NOT NULL, directory TEXT NOT NULL,
@@ -70,6 +75,27 @@ export class Repository {
   }
   get db() { return this.#db; }
   close() { this.#db.close(); }
+  #storedBytes() {
+    if (this.#dbPath === ':memory:' || !this.#maxDbBytes) return 0;
+    const { bytes } = this.#db.prepare('SELECT page_count*page_size AS bytes FROM pragma_page_count(), pragma_page_size()').get();
+    let writeAhead = 0;
+    try { writeAhead = statSync(this.#dbPath + '-wal').size; } catch {}
+    return bytes + writeAhead;
+  }
+  #assertCapacity() {
+    if (!this.#maxDbBytes) return;
+    if (this.#storedBytes() > this.#maxDbBytes) fail('Archive storage limit reached', 507, 'STORAGE_LIMIT');
+  }
+  /** Retention is opt-in; the caller decides how long browsing history may persist. */
+  pruneOlderThan(days, now = Date.now()) {
+    if (!Number.isInteger(days) || days < 1) fail('Retention days must be a positive integer');
+    const cutoff = now - days * 86_400_000;
+    return this.#transaction(() => {
+      const removed = this.#db.prepare('DELETE FROM batches WHERE createdAt<?').run(cutoff).changes;
+      this.#db.exec('DELETE FROM resources WHERE NOT EXISTS(SELECT 1 FROM occurrences WHERE resourceKey=resources.key)');
+      return removed;
+    });
+  }
   #transaction(run) {
     this.#db.exec('BEGIN IMMEDIATE');
     try { const value = run(); this.#db.exec('COMMIT'); return value; }
@@ -108,6 +134,9 @@ export class Repository {
     if (!input || typeof input !== 'object') fail('Batch is required');
     input = { ...input, id: uuid(input.id), profileId: uuid(input.profileId) };
     if (!integer(input.createdAt) || input.createdAt > 8.64e15 || !Array.isArray(input.windows) || !input.windows.length || input.windows.length > 100) fail('Invalid batch');
+    // A future timestamp would pin a page at the top of every "most recent"
+    // query forever, so the archive time can never run ahead of the server.
+    input.createdAt = Math.min(input.createdAt, Date.now());
     const profile = this.getProfile(input.profileId);
     if (!profile) fail('Profile not found', 404);
     if (input.browser !== undefined && input.browser !== profile.browser) fail('Batch browser mismatch');
@@ -131,6 +160,7 @@ export class Repository {
       }
     }
     return this.#transaction(() => {
+      this.#assertCapacity();
       if (this.#db.prepare('SELECT 1 FROM batches WHERE id=?').get(input.id)) fail('Batch ID already exists', 409);
       this.#db.prepare('INSERT INTO batches VALUES(?,?,?,?,?)').run(input.id, profile.id, input.createdAt, profile.name, profile.browser);
       const addWindow = this.#db.prepare('INSERT INTO windows VALUES(?,?,?,?)');

@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "TabOOM Local API",
-    "version": "0.1.0",
-    "description": "Local-first Chrome/Edge multi-Profile archive API. Listening on IPv4 loopback only, with strict Host and configured Origin validation. All /api/v1 routes require bearer authentication. Controller credentials manage enrollment and dispatch commands. Profile credentials read/write only their own archives and claim/acknowledge only their own commands. A registered Profile agent performs browser side effects. This API does not automatically read, close or open another Profile's tabs. Browser agents must be explicitly connected. Controller-only /profiles/{profileId}/wake can explicitly request the original Profile dashboard on Windows, separate from command dispatch. All JSON success responses use {data,requestId}, except raw /openapi.json. Errors use {error:{code,message},requestId}. Max JSON body 32 MiB. No cookies. Tokens and model keys must never be included in URLs. Tokens are returned once on enrollment/rotation and server-side hashes are stored. TLS to remote model endpoints is required, loopback HTTP model endpoints are allowed. The optional native launcher is separate from this HTTP API."
+    "version": "0.2.0",
+    "description": "Local-first Chrome/Edge multi-Profile archive API. Listening on IPv4 loopback only, with strict Host and configured Origin validation. Bearer authentication is required except for redemption of a short-lived pairing ticket. Controller credentials manage enrollment and dispatch commands. Profile credentials read/write only their own archives and claim/acknowledge only their own commands. A registered Profile agent performs browser side effects. This API does not automatically read, close or open another Profile's tabs. Browser agents must be explicitly connected. Controller-only /profiles/{profileId}/wake can explicitly request the original Profile dashboard on Windows, separate from command dispatch. All JSON success responses use {data,requestId}, except raw /openapi.json. Errors use {error:{code,message},requestId}. Max JSON body 32 MiB. No cookies. Tokens and model keys must never be included in URLs. Tokens are returned once on enrollment/rotation and server-side hashes are stored. TLS to remote model endpoints is required, loopback HTTP model endpoints are allowed. The optional native launcher is separate from this HTTP API."
   },
   "servers": [
     {
@@ -73,11 +73,21 @@
                         },
                         "version": {
                           "type": "string"
+                        },
+                        "nonce": {
+                          "type": "string",
+                          "description": "Short-lived challenge the server rotates every 30 seconds."
+                        },
+                        "proof": {
+                          "type": "string",
+                          "description": "HMAC-SHA256(controller token, 'taboom-session-v1:'+nonce), base64url. A console verifies it before sending any credential to this address."
                         }
                       },
                       "required": [
                         "status",
-                        "version"
+                        "version",
+                        "nonce",
+                        "proof"
                       ]
                     },
                     "requestId": {
@@ -123,8 +133,14 @@
         "tags": [
           "System"
         ],
-        "security": [],
-        "x-roles": [],
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "x-roles": [
+          "controller"
+        ],
         "responses": {
           "200": {
             "description": "Raw OpenAPI document. This endpoint does not use the data envelope.",
@@ -138,6 +154,127 @@
           },
           "403": {
             "description": "Controller/Profile role required, Profile ownership mismatch, rejected local Host or Origin, or invalid lease token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error with sanitized message.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/session/verify": {
+      "post": {
+        "summary": "Prove this process knows the controller token",
+        "description": "Called by a console before it attaches, so an impostor listening on a loopback port cannot harvest the credential. The proof is HMAC-SHA256(controller token, 'taboom-session-v1:'+challenge) in base64url.",
+        "tags": [
+          "System"
+        ],
+        "x-roles": [
+          "controller"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "challenge": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_-]{16,128}$"
+                  }
+                },
+                "required": [
+                  "challenge"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The response requestId.",
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "verified": {
+                          "const": true
+                        },
+                        "nonce": {
+                          "type": "string"
+                        },
+                        "proof": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "verified",
+                        "nonce",
+                        "proof"
+                      ]
+                    },
+                    "requestId": {
+                      "type": "string",
+                      "format": "uuid"
+                    }
+                  },
+                  "required": [
+                    "data",
+                    "requestId"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The challenge is missing or is not a 16 to 128 character base64url string.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Controller/Profile role required, Profile ownership mismatch, rejected local Host or Origin, or invalid lease token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Per-credential request budget exhausted. Retry-After gives the remaining seconds.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1112,31 +1249,78 @@
     "/api/v1/windows": {
       "get": {
         "summary": "List recent normal browser windows by Profile",
-        "description": "Reports expire after 90 seconds. A missing report differs from a report with no windows. Profile credentials can only read their own report.",
-        "tags": ["Profiles"],
-        "x-roles": ["controller", "profile"],
+        "description": "Reports expire after 90 seconds. A missing report differs from a report with no windows. Profile credentials can only read their own report. The response includes an ETag. Sending it as If-None-Match returns 304 when the snapshot is unchanged.",
+        "tags": [
+          "Profiles"
+        ],
+        "x-roles": [
+          "controller",
+          "profile"
+        ],
         "parameters": [
-          { "in": "query", "name": "profileId", "schema": { "type": "string", "format": "uuid" } }
+          {
+            "in": "query",
+            "name": "profileId",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
         ],
         "responses": {
           "200": {
             "description": "Live window previews held only in memory.",
+            "headers": {
+              "ETag": {
+                "description": "Opaque hash of the current profile preview versions.",
+                "schema": { "type": "string" }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "required": ["data", "requestId"],
+                  "required": [
+                    "data",
+                    "requestId"
+                  ],
                   "properties": {
-                    "data": { "type": "array", "items": { "$ref": "#/components/schemas/ProfileWindows" } },
-                    "requestId": { "type": "string", "format": "uuid" }
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/ProfileWindows"
+                      }
+                    },
+                    "requestId": {
+                      "type": "string",
+                      "format": "uuid"
+                    }
                   }
                 }
               }
             }
           },
+          "304": {
+            "description": "Live window preview has not changed since the supplied If-None-Match value.",
+            "headers": {
+              "ETag": {
+                "description": "Current opaque preview version hash.",
+                "schema": { "type": "string" }
+              },
+              "X-Request-Id": {
+                "schema": { "type": "string", "format": "uuid" }
+              }
+            }
+          },
           "default": {
             "description": "Invalid request, credentials, or Profile scope.",
-            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorEnvelope" } } }
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
           }
         }
       }
@@ -1144,7 +1328,7 @@
     "/api/v1/profiles/{profileId}/heartbeat": {
       "post": {
         "summary": "Record target agent presence",
-        "description": "Only the same Profile credential. Controller credentials cannot impersonate an agent.",
+        "description": "Only the same Profile credential. Controller credentials cannot impersonate an agent. Send a full windows snapshot once, then send only changed windows and removed window IDs. Empty heartbeats refresh presence and the live preview lease.",
         "tags": [
           "Profiles"
         ],
@@ -1288,7 +1472,7 @@
         ],
         "requestBody": {
           "required": true,
-          "description": "An empty object updates presence only. Include windows to replace the live preview.",
+            "description": "Send windows to replace the live preview, or windowChanges and removedWindowIds for an incremental update. Empty objects renew presence and preview expiry.",
           "content": {
             "application/json": {
               "schema": {
@@ -5231,6 +5415,250 @@
           }
         }
       }
+    },
+    "/api/v1/pairings": {
+      "post": {
+        "summary": "Start a one-use local browser pairing",
+        "description": "Controller only. Creates a random pairing ticket bound to one unregistered Browser Profile. The ticket expires within two minutes and is redeemed by the Extension after local access is approved.",
+        "tags": [
+          "Profiles"
+        ],
+        "x-roles": [
+          "controller"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "browser": {
+                    "type": "string",
+                    "enum": [
+                      "Chrome",
+                      "Edge"
+                    ]
+                  },
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 100
+                  },
+                  "directory": {
+                    "type": "string",
+                    "pattern": "^(Default|Profile [1-9]\\d*)?$"
+                  }
+                },
+                "required": [
+                  "id",
+                  "browser",
+                  "name"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "A short-lived pairing ticket. It is not a Profile bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "ticket": {
+                          "type": "string",
+                          "pattern": "^[-_A-Za-z0-9]{43}$"
+                        },
+                        "profileId": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "expiresAt": {
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "ticket",
+                        "profileId",
+                        "expiresAt"
+                      ]
+                    },
+                    "requestId": {
+                      "type": "string",
+                      "format": "uuid"
+                    }
+                  },
+                  "required": [
+                    "data",
+                    "requestId"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid Profile pairing information.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid controller credential.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Controller credential required.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Profile already registered.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many active pairing requests.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/pairings/redeem": {
+      "post": {
+        "summary": "Redeem a one-use local browser pairing ticket",
+        "description": "No bearer token is required. The unguessable 256-bit ticket is bound to the Profile and name chosen by the authenticated controller, expires within two minutes, and can be redeemed once. The newly issued Profile credential is returned once.",
+        "tags": [
+          "Profiles"
+        ],
+        "security": [],
+        "x-roles": [
+          "pairing-ticket"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "ticket": {
+                    "type": "string",
+                    "pattern": "^[-_A-Za-z0-9]{43}$"
+                  }
+                },
+                "required": [
+                  "ticket"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Profile registered and its bearer credential returned once.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "profile": {
+                          "$ref": "#/components/schemas/Profile"
+                        },
+                        "token": {
+                          "type": "string",
+                          "description": "Returned once. Store only in the matching Extension Profile."
+                        }
+                      },
+                      "required": [
+                        "profile",
+                        "token"
+                      ]
+                    },
+                    "requestId": {
+                      "type": "string",
+                      "format": "uuid"
+                    }
+                  },
+                  "required": [
+                    "data",
+                    "requestId"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed or invalid pairing ticket.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Profile was already registered before this ticket was redeemed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Pairing ticket expired or has already been used.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -5280,25 +5708,67 @@
       "TabPreview": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["site", "title", "active", "pinned", "audible"],
+        "required": [
+          "site",
+          "title",
+          "active",
+          "pinned",
+          "audible"
+        ],
         "properties": {
-          "site": { "type": "string", "minLength": 1, "maxLength": 255, "pattern": "^[^\\s/?#@]+$" },
-          "title": { "type": "string", "maxLength": 160 },
-          "active": { "type": "boolean" },
-          "pinned": { "type": "boolean" },
-          "audible": { "type": "boolean" }
+          "site": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255,
+            "pattern": "^[^\\s/?#@]+$"
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 160
+          },
+          "active": {
+            "type": "boolean"
+          },
+          "pinned": {
+            "type": "boolean"
+          },
+          "audible": {
+            "type": "boolean"
+          }
         }
       },
       "WindowPreview": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["id", "focused", "minimized", "total", "tabs"],
+        "required": [
+          "id",
+          "focused",
+          "minimized",
+          "total",
+          "tabs"
+        ],
         "properties": {
-          "id": { "type": "integer", "minimum": 0 },
-          "focused": { "type": "boolean" },
-          "minimized": { "type": "boolean" },
-          "total": { "type": "integer", "minimum": 0 },
-          "tabs": { "type": "array", "maxItems": 10000, "items": { "$ref": "#/components/schemas/TabPreview" } }
+          "id": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "focused": {
+            "type": "boolean"
+          },
+          "minimized": {
+            "type": "boolean"
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "tabs": {
+            "type": "array",
+            "maxItems": 10000,
+            "items": {
+              "$ref": "#/components/schemas/TabPreview"
+            }
+          }
         }
       },
       "ProfileHeartbeat": {
@@ -5306,16 +5776,54 @@
         "description": "Unique window IDs, at most 10000 eligible tabs across all windows. Each total includes ineligible tabs.",
         "additionalProperties": false,
         "properties": {
-          "windows": { "type": "array", "maxItems": 1000, "items": { "$ref": "#/components/schemas/WindowPreview" } }
+          "windows": {
+            "type": "array",
+            "maxItems": 1000,
+            "items": {
+              "$ref": "#/components/schemas/WindowPreview"
+            }
+          },
+          "windowChanges": {
+            "type": "array",
+            "maxItems": 1000,
+            "items": {
+              "$ref": "#/components/schemas/WindowPreview"
+            }
+          },
+          "removedWindowIds": {
+            "type": "array",
+            "maxItems": 1000,
+            "uniqueItems": true,
+            "items": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
         }
       },
       "ProfileWindows": {
         "type": "object",
-        "required": ["profileId", "updatedAt", "windows"],
+        "required": [
+          "profileId",
+          "updatedAt",
+          "windows"
+        ],
         "properties": {
-          "profileId": { "type": "string", "format": "uuid" },
-          "updatedAt": { "type": "integer", "minimum": 0 },
-          "windows": { "type": "array", "maxItems": 1000, "items": { "$ref": "#/components/schemas/WindowPreview" } }
+          "profileId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "updatedAt": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "windows": {
+            "type": "array",
+            "maxItems": 1000,
+            "items": {
+              "$ref": "#/components/schemas/WindowPreview"
+            }
+          }
         }
       },
       "Profile": {

@@ -15,7 +15,7 @@ async function harness() {
   const calls = [];
   const stubs = {
     browserName: () => 'Chrome',
-    previewWindows: async () => [],
+    previewWindows: async ids => ids === undefined ? [] : (stubs.previewResult ?? { windows: [], removedWindowIds: [] }),
     initProfile: async () => ({ id: A, name: '工作' }),
     listWindows: async () => { calls.push('list'); return [{ id: 1, tabs: [] }]; },
     capture: async (windows, options) => {
@@ -95,6 +95,29 @@ test('window reporting checks enrollment and sends a preview without claiming a 
   await agent.reportWindows();
   assert.deepEqual(calls, [`/api/v1/profiles/${A}/heartbeat`]);
   assert.equal(storage.backendAgentLastOutcome, undefined);
+});
+
+test('window events upload only changed previews and keep the local cache coherent', async () => {
+  const { agent, calls, stubs } = await harness();
+  await agent.configureAgent({ profileId: A, token });
+  const sent = [];
+  const original = globalThis.fetch;
+  globalThis.fetch = async (url, options) => {
+    sent.push(JSON.parse(options.body));
+    return original(url, options);
+  };
+  await agent.reportWindows();
+  assert.deepEqual(sent[0], { windows: [] });
+  stubs.previewResult = {
+    windows: [{ id: 7, focused: true, minimized: false, total: 1, tabs: [] }],
+    removedWindowIds: [8]
+  };
+  await agent.reportWindows({ windowIds: [7, 8], removedWindowIds: [9] });
+  assert.deepEqual(sent[1], {
+    windowChanges: [{ id: 7, focused: true, minimized: false, total: 1, tabs: [] }],
+    removedWindowIds: [9, 8]
+  });
+  assert.equal(calls.length, 2);
 });
 
 test('single poll heartbeats then claims, saves safe idle status and never starts timers', async () => {
@@ -250,6 +273,28 @@ test('existing Profile-token onboarding verifies local identity, updates metadat
   assert.equal(storage.backendAgent.profileId,A);
   assert.equal(storage.backendAgent.token,token);
   assert.equal(JSON.stringify(result).includes(token),false);
+});
+
+test('one-use local pairing stores only the issued Profile credential and never sends the controller credential', async () => {
+  const { agent, storage } = await harness();
+  const requests = [];
+  globalThis.fetch = async (url, options) => {
+    requests.push({ url, options });
+    const path = new URL(url).pathname;
+    const data = path.endsWith('/pairings/redeem')
+      ? { profile: { id: A, browser: 'Chrome', name: '本机 Chrome', directory: 'Profile 2' }, token }
+      : path.endsWith('/heartbeat') ? { id: A, browser: 'Chrome' }
+      : { id: A, browser: 'Chrome' };
+    return { ok: true, status: path.endsWith('/pairings/redeem') ? 201 : 200, json: async () => ({ data }) };
+  };
+  const result = await agent.redeemPairing({ baseUrl: 'http://127.0.0.1:43127', ticket: 'q'.repeat(43) });
+  assert.equal(requests[0].url, 'http://127.0.0.1:43127/api/v1/pairings/redeem');
+  assert.equal(requests[0].options.headers.Authorization, undefined);
+  assert.equal(JSON.parse(requests[0].options.body).ticket, 'q'.repeat(43));
+  assert.equal(requests[1].url, `http://127.0.0.1:43127/api/v1/profiles/${A}/heartbeat`);
+  assert.equal(storage.backendAgent.token, token);
+  assert.equal(result.name, '本机 Chrome');
+  assert.equal(JSON.stringify(result).includes(token), false);
 });
 
 test('existing Profile-token onboarding rejects a different UUID or browser before saving', async () => {

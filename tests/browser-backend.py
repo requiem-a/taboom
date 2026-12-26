@@ -375,8 +375,65 @@ def main():
             credential = (data_dir / "controller.token").read_text(encoding="utf-8").strip()
             with sync_playwright() as playwright:
                 try:
-                    dashboards = []
-                    for name in ("ProfileA", "ProfileB"):
+                    # First Profile connects through the same short-lived pairing
+                    # message as the web console, without requiring a click in
+                    # the extension options page.
+                    auto_context = playwright.chromium.launch_persistent_context(
+                        str(workspace / "ProfileA"), executable_path=str(executable), headless=True,
+                        args=[f"--disable-extensions-except={extension}", f"--load-extension={extension}", "--no-first-run", "--no-default-browser-check"],
+                    )
+                    contexts.append(auto_context)
+                    for origin in ("http://localhost:5173/*", "http://127.0.0.1:5173/*"):
+                        auto_context.route(origin, lambda route: route.fulfill(
+                            status=200, content_type="text/html; charset=utf-8", body="<!doctype html><title>TabOOM local console bridge test</title>"))
+                    auto_options = auto_context.new_page()
+                    auto_options.goto(f"chrome-extension://{EXTENSION_ID}/options.html")
+                    auto_options.wait_for_selector('button[type=submit]:enabled')
+                    current = auto_options.evaluate("async()=> (await import('./backend-agent.js')).agentStatus()")
+                    pairing_status, pairing = request(backend, "/api/v1/pairings", credential, {
+                        "id": current["profileId"], "browser": current["browser"], "name": "ProfileA", "directory": ""
+                    })
+                    assert pairing_status == 201, "One-use pairing ticket was not issued"
+                    ticket = pairing["data"]["ticket"]
+                    console = auto_context.new_page()
+                    console.goto("http://127.0.0.1:5173/")
+                    result = console.evaluate("""async input => {
+                      const requestId = crypto.randomUUID();
+                      return await new Promise(resolve => {
+                        const timer = setTimeout(() => finish({accepted:false,error:'timeout'}), 10000);
+                        function finish(value) { clearTimeout(timer); window.removeEventListener('message', receive); resolve(value); }
+                        function receive(event) {
+                          if (event.source === window && event.origin === location.origin &&
+                              event.data?.target === 'taboom.extension' && event.data.requestId === requestId)
+                            finish({accepted:event.data.accepted === true, error:event.data.error});
+                        }
+                        window.addEventListener('message', receive);
+                        window.postMessage({target:'taboom.dashboard',type:'pair-current',requestId,
+                          profileId:input.profileId,baseUrl:input.baseUrl,ticket:input.ticket},location.origin);
+                      });
+                    }""", {"profileId": current["profileId"], "baseUrl": backend, "ticket": ticket})
+                    if not result["accepted"]:
+                        _, known = request(backend, "/api/v1/profiles", credential)
+                        debug_state = auto_options.evaluate("async()=>({status:await (await import('./backend-agent.js')).agentStatus(),config:(await chrome.storage.local.get('backendAgent')).backendAgent})")
+                        raise AssertionError("Automatic current-Profile pairing failed: " + json.dumps({
+                            "result": result,
+                            "serverHasProfile": any(item["id"] == current["profileId"] for item in known["data"]),
+                            "agentEnabled": debug_state["status"]["enabled"],
+                            "agentProfileId": debug_state["status"]["profileId"],
+                            "savedProfileId": (debug_state.get("config") or {}).get("profileId")
+                        }, ensure_ascii=True))
+                    auto_options.wait_for_function("""async id => {
+                      const config=(await chrome.storage.local.get('backendAgent')).backendAgent;
+                      return config?.profileId===id;
+                    }""", arg=current["profileId"], timeout=8000)
+                    saved_config = auto_options.evaluate("async()=> (await chrome.storage.local.get('backendAgent')).backendAgent")
+                    assert saved_config["token"].startswith("tp_" + current["profileId"] + ".")
+                    assert credential not in json.dumps(saved_config), "Controller credential crossed into extension storage"
+                    assert not any("options.html?taboom-pair" in tab.url for tab in auto_context.pages)
+                    print("PASS automatic pairing: the console enrolled the current Edge Profile through its extension bridge, stored only its Profile token and required no options-page approval click.")
+                    console.close()
+                    dashboards = [auto_options]
+                    for name in ("ProfileB",):
                         context = playwright.chromium.launch_persistent_context(
                             str(workspace / name), executable_path=str(executable), headless=True,
                             args=[f"--disable-extensions-except={extension}", f"--load-extension={extension}", "--no-first-run", "--no-default-browser-check"],

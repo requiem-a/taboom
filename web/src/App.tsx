@@ -9,8 +9,8 @@ import {
   Globe,
   HelpCircle,
   Home,
+  Loader2,
   PanelLeft,
-  Plus,
   Radio,
   Search,
   ShieldAlert,
@@ -21,7 +21,10 @@ import {
   X,
 } from 'lucide-react';
 import { createHttpClient } from './api/httpClient';
-import { loadConnectionConfig, saveConnectionConfig } from './api/storage';
+import { DEFAULT_BASE_URL, loadConnectionConfig, saveConnectionConfig } from './api/storage';
+import { clearDevSession, fetchDevSession } from './api/devSession';
+import { trustedBackendBaseUrl, verifyEndpoint } from './api/discovery';
+import { BrowserSetup } from './components/BrowserSetup';
 import { ConnectionModal } from './components/ConnectionModal';
 import { CaptureFeedback, isPendingCapture } from './components/CaptureFeedback';
 import { QuickCaptureModal } from './components/QuickCaptureModal';
@@ -69,7 +72,9 @@ const NAV_ITEMS: NavDef[] = [
 ];
 
 export function App() {
-  const [config, setConfig] = useState<ConnectionConfig>(() => loadConnectionConfig());
+  const [config, setConfig] = useState<ConnectionConfig>(() => ({...loadConnectionConfig(), token: ''}));
+  const [isLaunch] = useState(() => new URLSearchParams(location.search).has('taboom-dev-key'));
+  const [launchState, setLaunchState] = useState<'opening'|'opened'|'failed'>('opening');
   const [historyStack, setHistoryStack] = useState<NavRoute[]>(['overview']);
   const [historyIndex, setHistoryIndex] = useState<number>(0);
 
@@ -90,7 +95,9 @@ export function App() {
   const [capabilities, setCapabilities] = useState<Capabilities | null>(null);
   const [connectionOk, setConnectionOk] = useState(false);
 
-  const [connectionModalOpen, setConnectionModalOpen] = useState(!config.token);
+  const [connectionModalOpen, setConnectionModalOpen] = useState(false);
+  const [autoConnecting, setAutoConnecting] = useState<boolean>(true);
+  const [waitingForServer, setWaitingForServer] = useState<boolean>(false);
   const [captureModalOpen, setCaptureModalOpen] = useState<boolean>(false);
   const [captureWindowId, setCaptureWindowId] = useState<number>();
   const [captureInitialProfileId, setCaptureInitialProfileId] = useState<string | undefined>(
@@ -104,6 +111,7 @@ export function App() {
   const [helpOpen, setHelpOpen] = useState<boolean>(false);
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+
   const { toasts, toast } = useToast();
 
   const route = historyStack[historyIndex] ?? 'overview';
@@ -112,7 +120,64 @@ export function App() {
     () => createHttpClient(config.baseUrl, config.token),
     [config.baseUrl, config.token]
   );
-  const live = useOpenWindows(client, !!config.token && (route === 'windows' || captureModalOpen));
+  const live = useOpenWindows(client, !!config.token && (route === 'windows' || route === 'overview' || captureModalOpen));
+
+  const openConsole = useCallback(async () => {
+    setLaunchState('opening');
+    try {
+      const response = await fetch('/__taboom/open', {
+        method: 'POST', headers: {'X-TabOOM-Launch': '1'},
+        credentials: 'omit', redirect: 'error', cache: 'no-store',
+        signal: AbortSignal.timeout(5000),
+      });
+      if ([403, 404, 405].includes(response.status) && location.origin === 'http://localhost:5173') {
+        // A static preview has no launcher. Continue on the desktop console.
+        location.replace('http://127.0.0.1:5173/');
+        return;
+      }
+      setLaunchState(response.status === 204 || response.status === 429 ? 'opened' : 'failed');
+    } catch { setLaunchState('failed'); }
+  }, []);
+
+  // Never mount an authenticated view until the local endpoint has been verified.
+  useEffect(() => {
+    let cancelled = false;
+    let retry: number | undefined;
+    const stored = loadConnectionConfig();
+    const session = fetchDevSession();
+    async function attempt() {
+      const boot = await session;
+      if (cancelled) return;
+      clearDevSession();
+      const token = boot.token ?? stored.token;
+      if (token) {
+        const preferred = boot.baseUrl || stored.baseUrl;
+        const verified = await verifyEndpoint(preferred, token)
+          ? preferred : await trustedBackendBaseUrl(token);
+        if (cancelled) return;
+        if (verified) {
+          const next = {baseUrl:verified, token, rememberToken:stored.rememberToken && stored.token === token};
+          saveConnectionConfig(next);
+
+          setConfig(next);
+          setWaitingForServer(false);
+        } else {
+          setWaitingForServer(true);
+          retry = window.setTimeout(() => void attempt(), 4500);
+        }
+      }
+      if (!token) {
+        if (isLaunch) setLaunchState('failed');
+        else void openConsole();
+      }
+      setAutoConnecting(false);
+    }
+    void attempt();
+    return () => {
+      cancelled = true;
+      if (retry !== undefined) clearTimeout(retry);
+    };
+  }, [openConsole, isLaunch]);
 
   const bumpDataEpoch = useCallback(() => {
     setRefreshDataEpoch((n) => n + 1);
@@ -264,22 +329,6 @@ export function App() {
     [selectedProfileId]
   );
 
-  const handleSaveConnection = useCallback(
-    (next: ConnectionConfig, verifiedCapabilities?: Capabilities) => {
-      saveConnectionConfig(next);
-      setConfig(next);
-      setSelectedProfileId('');
-      setSelectedSite('');
-      setInspectedTarget(null);
-      if (verifiedCapabilities) {
-        setCapabilities(verifiedCapabilities);
-      }
-      setConnectionOk(true);
-      toast.success('已连接本机 TabOOM 服务', next.baseUrl);
-    },
-    [toast]
-  );
-
   const handleGlobalSearchSubmit = (event: React.FormEvent) => {
     event.preventDefault();
     const cleaned = searchDraft.trim();
@@ -305,7 +354,7 @@ export function App() {
       const parsed = new URL(config.baseUrl);
       return parsed.host;
     } catch {
-      return '127.0.0.1:43127';
+      return new URL(DEFAULT_BASE_URL).host;
     }
   }, [config.baseUrl]);
 
@@ -361,24 +410,35 @@ export function App() {
       open={connectionModalOpen}
       onClose={() => setConnectionModalOpen(false)}
       config={config}
-      onSave={handleSaveConnection}
+      online={connectionOk}
     />
   );
+
+  if (autoConnecting) {
+    return (
+      <main className="workbench-root" style={{ justifyContent: 'center' }}>
+        <EmptyState
+          icon={<Loader2 size={22} className="spin" />}
+          title="正在连接本机服务…"
+          description="正在核对本机服务与已有连接。"
+        />
+      </main>
+    );
+  }
 
   if (!config.token) {
     return (
       <main className="workbench-root" style={{ justifyContent: 'center' }}>
         <EmptyState
-          icon={<Radio size={22} />}
-          title="TabOOM 尚未连接"
-          description="连接本机服务后，即可查看已登记的浏览器和真实归档。"
-          action={
-            <button className="btn btn-primary" onClick={() => setConnectionModalOpen(true)}>
-              连接本机后端
-            </button>
-          }
+          icon={waitingForServer ? <Loader2 size={22} className="spin" /> : <Radio size={22} />}
+          title={waitingForServer ? '正在等待本机服务…' : launchState === 'opened' ? '请切换到 Edge 控制台' :
+            launchState === 'opening' ? '正在打开 Edge…' : '未能打开本机控制台'}
+          description={waitingForServer ? '服务恢复后将自动重连。' : launchState === 'failed'
+            ? '请确认 TabOOM 本机服务和 Microsoft Edge 可用，然后重试。'
+            : '首次连接时，请在扩展页确认本机访问。之后将自动同步窗口和标签页。'}
+          action={<button className="btn btn-secondary" disabled={!waitingForServer && launchState === 'opening'}
+            onClick={() => void openConsole()}>重新打开控制台</button>}
         />
-        {connectionDialog}
       </main>
     );
   }
@@ -466,8 +526,8 @@ export function App() {
             className="btn btn-secondary btn-sm hide-mobile"
             onClick={() => setConnectionModalOpen(true)}
           >
-            <Plus size={14} />
-            <span>后端连接</span>
+            <Radio size={14} />
+            <span>连接状态</span>
           </button>
 
           {/* Activity Bell Popover */}
@@ -624,7 +684,7 @@ export function App() {
             type="button"
             className="controller-chip"
             onClick={() => setConnectionModalOpen(true)}
-            title="点击配置本机后端连接"
+            title="查看本机连接状态"
           >
             <span className="controller-chip-avatar">
               <img src="/logo.png" alt="" />
@@ -829,7 +889,12 @@ export function App() {
           }}
         >
           <div className="main-inner">
-            {route === 'overview' && <OverviewView ctx={viewContext} />}
+            {(route === 'overview' || route === 'profiles') && <BrowserSetup key={config.baseUrl}
+              ctx={viewContext} autoPrompt={true} />}
+            {route !== 'overview' && route !== 'profiles' && <div hidden aria-hidden="true">
+              <BrowserSetup key={config.baseUrl} ctx={viewContext} autoPrompt={true} />
+            </div>}
+            {route === 'overview' && <OverviewView ctx={viewContext} live={live} />}
             {route === 'windows' && <WindowsView ctx={viewContext} live={live} />}
             {route === 'pages' && <PagesView ctx={viewContext} />}
             {route === 'batches' && <BatchesView ctx={viewContext} />}

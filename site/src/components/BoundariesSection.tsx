@@ -35,7 +35,7 @@ export function BoundariesSection() {
                   已实测验证的能力
                 </h3>
               </div>
-              <span className="pill pill--leaf">113 PASS · 0 FAIL</span>
+              <span className="pill pill--leaf">134 PASS · 0 FAIL</span>
             </div>
 
             <ul className="boundary-list">

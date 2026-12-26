@@ -18,9 +18,9 @@ export interface ApiEndpoint {
 }
 
 export const API_DOMAINS: { id: ApiDomainId; label: string; count: number }[] = [
-  { id: 'all', label: '全部契约', count: 33 },
-  { id: 'system', label: '系统与契约', count: 3 },
-  { id: 'profiles', label: 'Profile 身份', count: 8 },
+  { id: 'all', label: '全部契约', count: 35 },
+  { id: 'system', label: '系统与契约', count: 4 },
+  { id: 'profiles', label: 'Profile 身份', count: 9 },
   { id: 'batches', label: '归档批次', count: 6 },
   { id: 'search', label: '检索与统计', count: 3 },
   { id: 'commands', label: '浏览器命令', count: 7 },
@@ -28,12 +28,13 @@ export const API_DOMAINS: { id: ApiDomainId; label: string; count: number }[] = 
 ]
 
 export const API_ENDPOINTS: ApiEndpoint[] = [
-  // 系统与契约 (3)
-  { method: 'GET', path: '/health', auth: '无 Bearer', domain: 'system', summary: '本机服务运行状态与版本号检查' },
-  { method: 'GET', path: '/openapi.json', auth: '无 Bearer', domain: 'system', summary: '返回原始 OpenAPI 3.1 JSON 契约（不套 data 信封）' },
+  // 系统与契约 (4)
+  { method: 'GET', path: '/health', auth: '无 Bearer', domain: 'system', summary: '本机服务运行状态、版本号与一次性 HMAC 挑战应答（控制台据此验证端点身份）' },
+  { method: 'POST', path: '/api/v1/session/verify', auth: '控制端', domain: 'system', summary: '用控制端令牌对随机 challenge 计算 HMAC，供控制台在发送凭据前确认目标是真实 TabOOM 服务' },
+  { method: 'GET', path: '/openapi.json', auth: '控制端', domain: 'system', summary: '返回原始 OpenAPI 3.1 JSON 契约（不套 data 信封，需控制端令牌）' },
   { method: 'GET', path: '/api/v1/capabilities', auth: '任一令牌', domain: 'system', summary: '读取本机服务输入限制与当前支持范围' },
 
-  // Profile 身份 (8)
+  // Profile 身份 (9)
   { method: 'POST', path: '/api/v1/profiles', auth: '控制端', domain: 'profiles', summary: '登记稳定 UUID Profile 或更新信息；首次登记返回一次独立令牌' },
   { method: 'GET', path: '/api/v1/profiles', auth: '控制端或自身', domain: 'profiles', summary: '列出可见的已登记 Profile（Profile 令牌仅见自身）' },
   { method: 'GET', path: '/api/v1/profiles/{id}', auth: '控制端或自身', domain: 'profiles', summary: '获取单个 Profile 的浏览器类型、目录名与心跳元数据' },
@@ -42,6 +43,7 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
   { method: 'POST', path: '/api/v1/profiles/{id}/heartbeat', auth: '自身 Profile', domain: 'profiles', summary: '扩展代理上报自身在线时间 lastSeenAt' },
   { method: 'POST', path: '/api/v1/profiles/{id}/wake', auth: '控制端', domain: 'profiles', summary: '显式请求 Windows 唤起已登记的原 Profile 扩展面板（仅返回 requested）' },
   { method: 'POST', path: '/api/v1/profiles/{id}/commands/claim', auth: '自身 Profile', domain: 'profiles', summary: '领取一条排队命令并获得一次性 30 秒 leaseToken，无命令返回 null' },
+  { method: 'GET', path: '/api/v1/windows', auth: '控制端或自身', domain: 'profiles', summary: '查看各 Profile 最近上报的普通窗口与可归档标签预览（仅内存保留 90 秒）' },
 
   // 归档批次 (6)
   { method: 'POST', path: '/api/v1/batches', auth: '控制端或自身', domain: 'batches', summary: 'SQLite 单事务原子写入不可变批次、窗口、标签与正文，返回 persisted: true' },
@@ -66,7 +68,7 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
   { method: 'POST', path: '/api/v1/commands/{id}/cancel', auth: '控制端', domain: 'commands', summary: '仅允许取消 queued 或 leased 命令，禁止把已开始操作伪装为已取消' },
 
   // AI 摘要与模型 (6)
-  { method: 'GET', path: '/api/v1/models', auth: '任一令牌', domain: 'summary', summary: '返回安全的模型配置投影（仅 id/provider/model/origin/credentialConfigured，无密钥）' },
+  { method: 'GET', path: '/api/v1/models', auth: '任一令牌', domain: 'summary', summary: '返回安全的模型配置投影（无密钥；仅控制端可见 endpoint origin）' },
   { method: 'POST', path: '/api/v1/summary-jobs', auth: '控制端或自身', domain: 'summary', summary: '针对已存正文显式创建持久摘要任务（需 Idempotency-Key，截断前 16,000 字符）' },
   { method: 'GET', path: '/api/v1/summary-jobs', auth: '控制端或自身', domain: 'summary', summary: '查询摘要队列任务列表与运行状态' },
   { method: 'GET', path: '/api/v1/summary-jobs/{id}', auth: '控制端或自身', domain: 'summary', summary: '查看单条摘要任务详情、inputChars/sentChars 截断信息及摘要结果' },
@@ -176,8 +178,8 @@ export const SYSTEM_LIMITS = [
 
 export const VERIFIED_ITEMS = [
   {
-    title: '113 项自动化测试全部通过（0 失败 / 0 跳过）',
-    detail: 'Windows + Node.js v22.22.3 下运行 node --test；其中 npm run test:backend 覆盖 71 项 HTTP、SQLite、命令队列、摘要队列、扩展客户端与 CLI 核心测试。'
+    title: '134 项自动化测试全部通过（0 失败 / 0 跳过）',
+    detail: 'Windows + Node.js v22.22.3 下运行 node --test；其中 npm run test:backend 覆盖 80 项 HTTP、SQLite、命令队列、摘要队列、扩展客户端与 CLI 核心测试。'
   },
   {
     title: '双独立临时 Chromium 真实全链路集成验证',
@@ -193,7 +195,7 @@ export const VERIFIED_ITEMS = [
   },
   {
     title: 'OpenAPI 3.1 官方 Schema 与 TypeScript 契约校验',
-    detail: '33 个操作通过 OpenAPI 3.1 schema 验证，含内部引用完整性与 server/api-types.d.ts 类型检查，服务启动日志绝不打印控制令牌。'
+    detail: '34 个操作通过 OpenAPI 3.1 schema 验证，含内部引用完整性与 server/api-types.d.ts 类型检查，服务启动日志绝不打印控制令牌。'
   }
 ]
 

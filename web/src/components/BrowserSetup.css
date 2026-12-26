@@ -1,0 +1,15 @@
+.browser-setup { padding: 19px 20px 15px; border-color: var(--blue-200); }
+.browser-setup.is-live { border-color: var(--emerald-200); }
+.browser-setup .setup-head, .browser-setup .setup-actions, .browser-setup ol, .browser-setup li {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+}
+.browser-setup .setup-head { justify-content: space-between; gap: 14px; }
+.browser-setup .setup-head > :first-child { flex: 1 1 320px; min-width: 0; }
+.browser-setup .setup-name { margin-left: 10px; color: var(--ink-secondary); font-size: 13px; font-weight: 500; overflow-wrap:anywhere; }
+.browser-setup p, .browser-setup code { margin-top: 6px; color: var(--ink-secondary); font-size: 13px; line-height: 1.6; }
+.browser-setup [role=alert] { color: var(--rose-700); }
+.browser-setup code { display: inline-block; overflow-wrap: anywhere; padding: 4px 8px; border-radius: 6px; background: var(--bg-surface-subtle); }
+.browser-setup ol { border-top: 1px solid var(--border-subtle); padding: 12px 0 0; margin: 14px 0 0; gap: 10px 24px; }
+.browser-setup li { font-size: 12px; color: var(--ink-secondary); gap: 6px; }
+.browser-setup li.done svg { color: var(--emerald-600); }
+.browser-setup .spin { color: var(--blue-600); }

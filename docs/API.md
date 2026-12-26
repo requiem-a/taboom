@@ -2,7 +2,7 @@
 
 当前交付包含本机 HTTP API、SQLite 归档、按 Profile 路由的浏览器命令，以及持久 AI 摘要队列。两个独立临时 Chromium 配置的真实后端归档和原 Profile 恢复流程已经验证，可以作为前端和扩展的接入基础。Microsoft Edge、本机唤起和真实模型等仍有待验证，暂不应视为生产完成。
 
-机器可读契约见 [OpenAPI 3.1 文档](../server/openapi.json)，前端可复用 [TypeScript 数据类型](../server/api-types.d.ts)。服务启动后也可以读取 `GET /openapi.json`。以下路径均以 `http://127.0.0.1:43127` 为默认服务地址。
+机器可读契约见 [OpenAPI 3.1 文档](../server/openapi.json)，前端可复用 [TypeScript 数据类型](../server/api-types.d.ts)。服务启动后，携带控制端令牌读取 `GET /openapi.json` 可取得同一份契约（该端点不再公开）。以下路径均以 `http://127.0.0.1:43127` 为默认服务地址。
 
 ## 启动与本地文件
 
@@ -13,7 +13,7 @@ node --version
 node server/main.mjs start --data-dir .\.tabloom-data --port 43127
 ```
 
-也可以使用 `npm start`。服务只监听 `127.0.0.1`，不会监听局域网地址。默认数据目录为启动时工作目录下的 `.tabloom-data`，也可以通过 `TABLOOM_DATA_DIR` 指定。
+也可以使用 `npm start`。服务只监听 `127.0.0.1`，不会监听局域网地址。默认数据目录是当前用户的应用数据目录（Windows 为 `%LOCALAPPDATA%\TabOOM\data`，其他系统为 `~/.local/share/tabloom`）；如果启动时工作目录下已存在旧的 `.tabloom-data`，则继续使用它。也可以通过 `TABLOOM_DATA_DIR` 或 `--data-dir` 指定。
 
 | 文件 | 用途 |
 | --- | --- |
@@ -36,6 +36,9 @@ node server/main.mjs start --data-dir .\.tabloom-data --port 43127
 | `--ui-origin http://localhost:5173` | 允许的前端 Origin，可重复指定 |
 | `TABLOOM_UI_ORIGINS` | 逗号分隔的前端 Origin |
 | `--concurrency 1` | 摘要并发，允许 1 或 2，默认 1 |
+| `--retention-days 0` | 启动时清理早于 N 天的批次，0 表示永久保留 |
+| `--max-db-bytes 2147483648` | 归档库容量上限，超出后批次写入返回 507 |
+| `--harden-acl` | 可选（默认关闭）：Windows 上移除 `Users`、`Authenticated Users` 等宽泛 ACE，并校验当前进程仍可读写 |
 
 后端测试可以运行 `npm run test:backend`，使用临时数据库和模拟模型。另有 `python tests/browser-backend.py`，通过 Playwright 和独立临时 Chromium 配置验证真实扩展、HTTP 和 SQLite 链路。该脚本需要 Python Playwright 和可用的 Chromium，可用 `TABLOOM_CHROMIUM` 指定测试可执行文件。两类测试都不操作你的真实浏览器 Profile。
 
@@ -45,15 +48,18 @@ node server/main.mjs start --data-dir .\.tabloom-data --port 43127
 
 请求使用 `Authorization: Bearer <token>`。令牌不要放进 URL、查询参数或日志。服务不使用 Cookie 认证。
 
+`GET /health` 不要求令牌，但会返回一次性 `nonce` 和对该 nonce 的 HMAC 证明（密钥为控制端令牌，消息为 `taboom-session-v1:<nonce>`，结果 base64url 编码）。控制台在把控制器令牌发往某个本机地址之前，必须先验证该证明；伪造的本机监听端口无法回答挑战，因此拿不到令牌。`POST /api/v1/session/verify` 用同样的方式让服务端回答调用者给定的 `challenge`，供控制台主动确认端点。
+
 已有服务的数据目录中可以读取控制端令牌。下面只将它放入 PowerShell 变量，没有打印令牌。
 
 ```powershell
-$controller = (Get-Content -LiteralPath .\.tabloom-data\controller.token -Raw).Trim()
+$dataDir = if (Test-Path .\.tabloom-data) { '.\.tabloom-data' } else { Join-Path $env:LOCALAPPDATA 'TabOOM\data' }
+$controller = (Get-Content -LiteralPath (Join-Path $dataDir 'controller.token') -Raw).Trim()
 $headers = @{ Authorization = "Bearer $controller" }
 Invoke-RestMethod -Uri http://127.0.0.1:43127/api/v1/capabilities -Headers $headers
 ```
 
-CLI 也提供 `node server/main.mjs token --data-dir .\.tabloom-data`，该命令会直接输出控制端令牌，只适合本机可信环境中主动使用。
+CLI 也提供 `node server/main.mjs token`（或加 `--data-dir`），该命令会直接输出控制端令牌，只适合本机可信环境中主动使用。数据目录在 Windows 上必须只对当前用户、SYSTEM 和 Administrators 授权；启动时会检查 `Users`/`Authenticated Users` 这类宽泛授权并给出告警。
 
 开发前端需要显式允许其 Origin。
 
@@ -139,16 +145,17 @@ await pollOnce()
 const status = await agentStatus()
 ```
 
-扩展需主动取得本机 HTTP 服务的访问权限，以及保存正文或关闭前检查所需的网站权限。授权操作应来自用户手势。调用方不得在未确认的连接配置下自动执行命令。
+扩展 manifest 声明 `http://127.0.0.1/*` 作为本机 API host permission，以便安装后在本机服务运行时完成自动配对和心跳。此权限由浏览器在安装扩展时说明，不能由网页绕过。读取网页正文和检查编辑器继续使用可选网站权限，并由扩展选项中的用户操作申请。自动配对不自动执行归档或恢复命令。
 
 `configureAgent` 将这个 Profile 的连接参数和 Profile 令牌保存到它自己的 `chrome.storage.local`。`agentStatus` 只返回安全状态，不返回令牌。`pollOnce` 领取并执行一次任务，模块内锁防止同一 Profile 并行重复领取。它会先等待 `start` 确认，再执行浏览器操作，并按约 20 秒间隔延长执行期限。
 
 也可以用 `enrollAgent({ baseUrl, controllerToken, name, directory, replaceToken: false })` 完成首次登记和 Profile 令牌保存。它使用稳定的本地 UUID，控制端令牌只用于这次登记，不保存、不回传。若 Profile 已登记且本机已保存有效令牌，会验证它并继续连接。若服务端 Profile 已登记但本机没有可用令牌，默认抛出 `PROFILE_TOKEN_REPLACEMENT_REQUIRED`，必须由用户明确选择 `replaceToken: true` 才轮换旧令牌。单独接入已存在的 Profile 可用 `connectAgent({ baseUrl, profileId, token, name, directory })`，它先通过同 Profile 心跳核对浏览器身份，再同步显示名称和启动目录。
 
-实际扩展后台通过 `chrome.runtime.sendMessage` 接收接入操作，只允许扩展自身页面调用。操作支持 `enroll`、`connect`、`status`、`poll` 和 `clear`。本机服务的可选 HTTP 权限应在连接点击中由扩展页面申请，页面不应存储 Profile 令牌。
+实际扩展后台通过 `chrome.runtime.sendMessage` 接收接入操作，只允许扩展自身页面调用。操作支持 `enroll`、`connect`、`status`、`poll` 和 `clear`。配对消息仅由固定本机控制台 origin 的桥接转发。扩展后台校验当前浏览器 Profile，再兑换控制台创建的两分钟单次配对票据。控制端令牌不进入扩展，服务端只签发当前 Profile 专属令牌。网页正文读取仍按需申请可选网站权限。
 
 ```javascript
-// 先从用户手势请求 http://127.0.0.1/* 权限，再发送登记。
+// http://127.0.0.1/* 由扩展 manifest 声明为安装时的本机 API 权限。
+// 手动恢复已存在 Profile 时，可以直接发送专属令牌登记。
 const enrollment = await chrome.runtime.sendMessage({
   target: 'tabloom.backend',
   action: 'enroll',
@@ -220,12 +227,13 @@ HTTP 201 的 `data` 包含 `{ batch, persisted: true }`。这个确认在同一�
 
 ## REST 路由
 
-除 `/health` 和 `/openapi.json` 外，均需要 Bearer。表中“自身”表示 Profile 令牌只能访问自己的来源，控制端可以跨 Profile 访问。所有有 JSON 请求体的端点要求 `Content-Type: application/json`，空操作体也发送 `{}`。
+除 `/health` 外，均需要 Bearer。`/openapi.json` 只允许控制端令牌。表中“自身”表示 Profile 令牌只能访问自己的来源，控制端可以跨 Profile 访问。所有有 JSON 请求体的端点要求 `Content-Type: application/json`，空操作体也发送 `{}`。
 
 | 方法与路径 | 权限 | 行为 |
 | --- | --- | --- |
-| `GET /health` | 无 Bearer | 服务状态与版本 |
-| `GET /openapi.json` | 无 Bearer | 原始 OpenAPI JSON，不套 data 信封 |
+| `GET /health` | 无 Bearer | 服务状态、版本，以及 30 秒轮换的 `nonce` 与 `HMAC-SHA256(控制令牌, 'taboom-session-v1:'+nonce)` 证明 |
+| `POST /api/v1/session/verify` | 控制端 | 用请求中的 `challenge` 计算 HMAC，供控制台在发送令牌前验证端点身份 |
+| `GET /openapi.json` | 控制端 | 原始 OpenAPI JSON，不套 data 信封 |
 | `GET /api/v1/capabilities` | 任一令牌 | 读取限制与支持范围 |
 | `POST /api/v1/profiles` | 控制端 | 登记或更新 Profile，新登记返回一次令牌 |
 | `GET /api/v1/profiles` | 控制端或自身 | 列出可见 Profile |
@@ -263,7 +271,9 @@ HTTP 201 的 `data` 包含 `{ batch, persisted: true }`。这个确认在同一�
 
 `GET /api/v1/windows` 的 `data` 是按 Profile 分开的 `{ profileId, updatedAt, windows }` 数组。`updatedAt` 为本机服务接收时间（毫秒）。没有对应条目表示未收到有效预览，`windows: []` 表示扩展确认没有普通窗口。列表只放在内存中，90 秒未更新、轮换令牌或重启服务都会清除。
 
-扩展在窗口或标签变化时合并上报，并每 30 秒补发。心跳体 `{}` 只更新在线时间，`{ windows: [...] }` 替换该 Profile 的完整预览。最多 1,000 个普通窗口和共 10,000 个可归档标签。窗口含 `id, focused, minimized, total, tabs`，`total` 含内部页等不可归档标签。`tabs` 按原顺序只列出可归档网页的 `site, title, active, pinned, audible`，标题最多 160 个字符。预览不包含正文和网址字段，不创建归档。执行归档命令前扩展会重新检查目标窗口。
+扩展将窗口变化合并为增量上报，启动、切换焦点和每 30 秒兜底时发送完整快照。心跳体 `{}` 只刷新在线与预览过期时间，`{ windows: [...] }` 替换完整预览，`{ windowChanges: [...], removedWindowIds: [...] }` 更新指定窗口。完整快照最多 1,000 个普通窗口和共 10,000 个可归档标签。窗口含 `id, focused, minimized, total, tabs`，`total` 含内部页等不可归档标签。`tabs` 按原顺序只列出可归档网页的 `site, title, active, pinned, audible`，标题最多 160 个字符。预览不包含正文和完整网址，不创建归档。执行归档命令前扩展会重新检查目标窗口。
+
+`GET /api/v1/windows` 返回按预览版本生成的 `ETag`。发送 `If-None-Match` 后，如果窗口列表未变化，服务返回无响应正文的 `304`。浏览器控制台缓存已验证的响应体，复用它更新界面。
 
 `batches` 支持 `profileId`、`limit`、`cursor`。`pages` 另支持 `query` 和 `site`。`stats` 支持 `profileId`。`sites`、`commands`、`summary-jobs` 支持 `profileId`、`limit`，其中后两项是有限列表，没有游标。`limit` 默认 50，允许 1 到 200。
 
@@ -419,8 +429,10 @@ HTTP 202 返回 `{ requested: true, profileId, browser, directory }` 只表示�
 | AI 返回保存 | 最多 8000 字符 |
 | 模型请求超时 | 45 秒 |
 | AI 并发 | 默认 1，最大 2 |
+| 每凭据请求预算 | 通用 900 次/分钟、批次写入 240 次/分钟、摘要任务 30 次/分钟；超出返回 429 与 `Retry-After` |
+| 归档库容量 | 默认 2 GiB（`--max-db-bytes`），超出后写入返回 507 |
 
-SQLite 保存在本机，记录中可能包含完整 URL、标题、正文及摘要。数据库没有自动加密。`controller.token` 和选择使用的模型配置文件也需要妥善保管。Unix 文件 mode 不等于 Windows 用户目录 ACL 的完整保护，不应向用户承诺额外加密或隔离。
+SQLite 保存在本机，记录中可能包含完整 URL、标题、正文及摘要。数据库没有自动加密，但启用了 `secure_delete`，删除批次时会覆盖其数据页；`--retention-days` 可以限制保留时间。`controller.token` 和选择使用的模型配置文件也需要妥善保管。新安装的默认数据目录位于当前用户的应用数据目录；如需在 Windows 上收紧 ACL，可显式使用 `--harden-acl`，它会移除 `Users`、`Authenticated Users` 等宽泛 ACE 并在改写后验证当前进程仍可读写（单用户机器通常不需要）。Unix 文件 mode 不等于 Windows 用户目录 ACL 的完整保护，不应向用户承诺额外加密或隔离。
 
 统计和原句摘录不调用外部服务。只有明确排队的 AI 任务会把对应正文发送给已配置模型。浏览器访问权限、AI 服务的数据处理方式和归档本机保存是不同层面的选择。
 

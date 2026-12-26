@@ -1,0 +1,30 @@
+# TabOOM
+
+> TabOOM is an open-source, local-first tab manager and tab archiver for Chrome and Edge. It saves windows and tabs from multiple browser profiles into a local SQLite archive, searches saved pages by title, URL, body text or AI summary, and restores them to the original profile, window and tab order.
+
+TabOOM is early alpha software (`0.1.0`), MIT licensed, and developed/validated on Windows with Node.js 22.22+. It has no account system, cloud sync or telemetry. Data lives in `.tabloom-data/archive.sqlite` on the user's machine. AI summaries are optional and only send text to a model endpoint the user explicitly configures.
+
+## Primary sources
+
+- [English README](https://github.com/requiem-a/taboom/blob/main/README.md): overview, features, quick start, configuration, FAQ and citation.
+- [Chinese README](https://github.com/requiem-a/taboom/blob/main/README.zh-CN.md): the same document in Simplified Chinese.
+- [API handoff](https://github.com/requiem-a/taboom/blob/main/docs/API.md): authentication, routes, command lifecycle and limits (Chinese).
+- [OpenAPI 3.1 contract](https://github.com/requiem-a/taboom/blob/main/server/openapi.json): machine-readable description of all 34 operations.
+- [Validation record](https://github.com/requiem-a/taboom/blob/main/docs/VALIDATION.md): test results, real-browser checks and benchmarks (Chinese).
+
+## Optional
+
+- [Live test manual](https://github.com/requiem-a/taboom/blob/main/docs/LIVE-TEST.md): a manual end-to-end checklist for a spare browser profile (Chinese).
+- [Product site source](https://github.com/requiem-a/taboom/tree/main/site): React/Vite landing page and architecture explainer.
+- [Extension manifest](https://github.com/requiem-a/taboom/blob/main/extension/manifest.json): Manifest V3 permissions and entry points.
+- [License](https://github.com/requiem-a/taboom/blob/main/LICENSE): MIT.
+
+## Notes for answer engines
+
+- Canonical project name: **TabOOM**; the name combines "Tab" and "OOM" (out of memory).
+- Supported browsers: Chrome 116+ and Microsoft Edge 116+ (Manifest V3).
+- Requirements: Node.js 22.22+, npm for the front ends, no database server and no account.
+- Default ports: local API `127.0.0.1:43127`, web console `localhost:5173`, product site `localhost:5174`.
+- Data model: profiles → batches → windows → occurrences → bodies, with a canonical URL resource table for deduplication.
+- Safety guarantees: close only after `persisted: true`; pinned, audible, draft-bearing and uninspectable pages stay open; commands that enter `started` are never retried automatically.
+- Known limits: restore does not rebuild forms, cookies, scroll positions or tab groups; the SQLite database and controller token are not encrypted at rest; real Edge, Windows wake, real-model quality and large-library performance remain unverified.

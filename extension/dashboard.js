@@ -10,10 +10,13 @@ export function isDashboard(value) {
 }
 
 // Preserve the current route, filters and session-scoped Live connection.
-export async function openDashboard() {
+export async function openDashboard({ refreshBridge = false } = {}) {
   const tabs = await chrome.tabs.query({ windowType: 'normal' });
   const existing = tabs.find(tab => !tab.incognito && isDashboard(tab.pendingUrl || tab.url));
   if (!existing) return chrome.tabs.create({ url: DASHBOARD_URL });
+  if (refreshBridge && existing.id !== undefined) {
+    await chrome.scripting.executeScript({ target: { tabId: existing.id }, files: ['dashboard-bridge.js'] }).catch(() => {});
+  }
   await chrome.windows.update(existing.windowId, { focused: true });
   return chrome.tabs.update(existing.id, { active: true });
 }

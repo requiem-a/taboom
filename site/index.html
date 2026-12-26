@@ -3,18 +3,93 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>TabOOM — 本地优先的多 Profile 浏览器标签归档工作台</title>
+    <title>TabOOM — 本地优先的 Chrome / Edge 多 Profile 标签管理器与归档工作台</title>
     <meta
       name="description"
-      content="TabOOM 是基于 Node.js 22 内置 SQLite 的本地优先多 Profile（Chrome / Edge）浏览器标签归档工作台。原子落盘确认后释放内存，原 Profile 严格隔离恢复。"
+      content="TabOOM 是开源、本地优先的 Chrome / Edge 多 Profile 标签管理器：把标签归档进本机 SQLite，支持正文检索、原 Profile 恢复与可选 AI 摘要。无需账号，数据不出本机。"
     />
+    <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1" />
+    <meta name="googlebot" content="index, follow" />
+    <meta name="author" content="TabOOM contributors" />
+    <meta
+      name="keywords"
+      content="TabOOM,标签管理器,标签归档,Chrome 标签管理,Edge 标签管理,多 Profile,本地优先,SQLite,标签页太多,内存优化,会话恢复,开源"
+    />
+    <meta name="theme-color" content="#0F2620" />
+    <meta name="color-scheme" content="light" />
+    <meta name="format-detection" content="telephone=no" />
     <link rel="icon" type="image/png" href="./favicon.png" />
+    <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
+    <link rel="alternate" type="text/plain" href="./llms.txt" title="LLM-readable project summary" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="TabOOM" />
+    <meta property="og:title" content="TabOOM — 本地优先的 Chrome / Edge 多 Profile 标签管理器" />
+    <meta
+      property="og:description"
+      content="把标签归档进本机 SQLite，支持去重网页库、正文检索、原 Profile 恢复与可选 AI 摘要。开源、无需账号，数据不出本机。"
+    />
+    <meta property="og:image" content="https://raw.githubusercontent.com/requiem-a/taboom/main/site/public/og-image.png" />
+    <meta property="og:image:type" content="image/png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="TabOOM 本地优先标签归档工作台" />
+    <meta property="og:locale" content="zh_CN" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="TabOOM — 本地优先的 Chrome / Edge 多 Profile 标签管理器" />
+    <meta
+      name="twitter:description"
+      content="把标签归档进本机 SQLite，支持去重网页库、正文检索、原 Profile 恢复与可选 AI 摘要。开源、无需账号，数据不出本机。"
+    />
+    <meta name="twitter:image" content="https://raw.githubusercontent.com/requiem-a/taboom/main/site/public/og-image.png" />
+    <meta name="twitter:image:alt" content="TabOOM 本地优先标签归档工作台" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
       href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,500;0,9..144,600;0,9..144,700;1,9..144,500&family=JetBrains+Mono:wght@400;500;600&family=Noto+Sans+SC:wght@400;500;600;700&family=Noto+Serif+SC:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
       rel="stylesheet"
     />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "SoftwareApplication",
+        "name": "TabOOM",
+        "alternateName": ["TabOOM 标签归档", "TabOOM Archival Workbench"],
+        "description": "开源、本地优先的 Chrome / Edge 多 Profile 标签管理器与标签归档工作台。把窗口和标签保存到本机 SQLite，支持去重网页库、中英文正文检索、带保护关闭、原 Profile 恢复和可选 AI 摘要。",
+        "applicationCategory": "UtilitiesApplication",
+        "applicationSubCategory": "Browser Tab Manager",
+        "operatingSystem": "Windows, macOS, Linux",
+        "softwareVersion": "0.1.0",
+        "softwareRequirements": "Node.js 22.22+; Chrome 116+; Microsoft Edge 116+; Windows validated, macOS and Linux expected",
+        "inLanguage": ["zh-CN", "en"],
+        "isAccessibleForFree": true,
+        "license": "https://github.com/requiem-a/taboom/blob/main/LICENSE",
+        "codeRepository": "https://github.com/requiem-a/taboom",
+        "downloadUrl": "https://github.com/requiem-a/taboom",
+        "image": "https://raw.githubusercontent.com/requiem-a/taboom/main/site/public/og-image.png",
+        "screenshot": "https://raw.githubusercontent.com/requiem-a/taboom/main/docs/images/pages.png",
+        "keywords": "标签管理器, 标签归档, Chrome, Edge, 多 Profile, 本地优先, SQLite, 开源",
+        "dateModified": "2026-12-20",
+        "author": {
+          "@type": "Organization",
+          "name": "TabOOM contributors",
+          "url": "https://github.com/requiem-a/taboom"
+        },
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "USD"
+        },
+        "featureList": [
+          "按个人资料与窗口归档 Chrome / Edge 标签",
+          "去重网页库并保留全部出现来源",
+          "中英文标题、网址、正文与摘要检索",
+          "严格恢复到原浏览器个人资料",
+          "归档落盘确认后才关闭普通标签",
+          "本机 SQLite 与 127.0.0.1 HTTP API",
+          "可选 Ollama 或 OpenAI 兼容 AI 摘要"
+        ]
+      }
+    </script>
   </head>
   <body>
     <div id="root"></div>

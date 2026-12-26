@@ -6,7 +6,7 @@
   "description": "TabOOM 产品展示与交互式架构着陆页",
   "scripts": {
     "dev": "vite --port 5174",
-    "build": "tsc --noEmit && vite build",
+    "build": "tsc --noEmit && vite build && node prerender.mjs",
     "preview": "vite preview --port 5174",
     "typecheck": "tsc --noEmit"
   },

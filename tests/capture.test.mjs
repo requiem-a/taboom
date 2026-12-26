@@ -24,7 +24,12 @@ function install(tabs = [makeTab(1)], page = () => ({})) {
     },
     tabs: {
       get: async (id) => { if (!state.tabs.has(id)) throw new Error('Gone'); return { ...state.tabs.get(id) }; },
-      remove: async (id) => { state.events.push(['close', id]); state.removed.push(id); state.tabs.delete(id); },
+      remove: async (ids) => {
+        const list = Array.isArray(ids) ? ids : [ids];
+        state.events.push(['close', list]);
+        state.removed.push(...list);
+        for (const id of list) state.tabs.delete(id);
+      },
       update: async (id, options) => { state.events.push(['update', id, options]); },
       query: async ({ windowId } = {}) => [...state.tabs.values()]
         .filter((tab) => windowId === undefined || tab.windowId === windowId)
@@ -43,6 +48,205 @@ function install(tabs = [makeTab(1)], page = () => ({})) {
 }
 
 const copy = (id, changes = {}) => makeTab(id, { url: 'https://example.org/doc', ...changes });
+
+test('review hints never become close targets and protected orders skip inspection', async () => {
+  const topic = 'https://linux.do/t/topic/56';
+  const order = 'https://www.16688.com.cn/order';
+  const state = install([topic, topic, topic+'/2', order, order].map((url,i)=>makeTab(i+1,{url})));
+  const {review, groups, total} = await scanDuplicates();
+  assert.equal(total,5);
+  assert.equal(review.unique,3);
+  assert.equal(review.related.length,1);
+  assert.deepEqual([...recommendedIds(groups)],[2]);
+  assert.deepEqual(state.inspected,[1,2]);
+  const mixed = review.related[0].entries.flatMap(entry=>entry.copies);
+  await assert.rejects(archiveDuplicates([mixed],new Set([2]),assert.fail),/网址不一致/);
+  await assert.rejects(archiveDuplicates(groups,new Set([4]),assert.fail),/保护/);
+  assert.deepEqual(state.removed,[]);
+});
+
+test('URL inventory is displayed before checks with current, eligible, unique and content totals', async () => {
+  const tabs = Array.from({ length: 1190 }, (_, index) => makeTab(index+1, {
+    url: index < 4 ? 'https://linux.do/t/topic/12345' + ['', '', '/8', '/36'][index] :
+      'https://example.org/article?id=' + index
+  }));
+  for (let i = 0; i < 19; i++) tabs.push(makeTab(1191+i, { url: 'edge://settings' }));
+  tabs.push(makeTab(1210, { incognito: true }));
+  const state = install(tabs);
+  let seen = false;
+  const snapshot = await scanDuplicates(null, { onInventory: ({ tabCount, total, review }) => {
+    seen = true;
+    assert.deepEqual([tabCount, total, review.unique, review.distinct], [1209, 1190, 1189, 1187]);
+    assert.deepEqual(state.inspected, []);
+  } });
+  assert.ok(seen);
+  assert.equal(snapshot.mode, 'exact');
+  assert.deepEqual(state.inspected, [1, 2]);
+  assert.deepEqual(state.removed, []);
+});
+
+test('URL-only mode never runs page scripts and never returns a close plan, even for exact matches', async () => {
+  const state = install([copy(1), copy(2), copy(3, { url: 'https://example.org/doc?utm_medium=feed' })]);
+  const result = await scanDuplicates(assert.fail, { mode: 'scan' });
+  assert.deepEqual([result.total, result.review.unique, result.review.distinct], [3, 2, 1]);
+  assert.equal(result.review.breakdown[0].exact.length, 1);
+  assert.deepEqual(result.groups, []);
+  assert.deepEqual(state.inspected, []);
+  await assert.rejects(archiveDuplicates(result.groups, new Set([2]), assert.fail, null, { mode: 'scan' }), /整理方式/);
+  assert.deepEqual(state.removed, []);
+});
+
+test('duplicate scan checkpoints resume only when the exact candidate snapshot is unchanged', async () => {
+  const url = 'https://example.org/repeated';
+  const state = install([1, 2, 3, 4].map(id => makeTab(id, { url })), async () => {
+    await new Promise(resolve => setTimeout(resolve, 1));
+    return {};
+  });
+  let checkpoint;
+  const results = [];
+  const first = await scanDuplicates(null, { mode: 'exact',
+    onCheckpoint: value => { checkpoint = value; },
+    onProgress: (_done, _total, item) => { if (item.checkpoint) results.push(item.checkpoint); }
+  });
+  assert.equal(checkpoint.total, 4);
+  assert.equal(state.inspected.length, 4);
+  const resumed = await scanDuplicates(null, { mode: 'exact', checkpoint: { ...checkpoint, results } });
+  assert.equal(resumed.groups.length, first.groups.length);
+  assert.equal(state.inspected.length, 4);
+  state.tabs.get(4).url += '#changed';
+  await scanDuplicates(null, { mode: 'exact', checkpoint: { ...checkpoint, results } });
+  assert.ok(state.inspected.length > 4);
+});
+
+test('canceled duplicate inspection stops the worker pool and leaves tabs unchanged', async () => {
+  const url = 'https://example.org/slow';
+  const state = install([1, 2, 3, 4].map(id => makeTab(id, { url })), async () => {
+    await new Promise(resolve => setTimeout(resolve, 50));
+    return {};
+  });
+  const controller = new AbortController();
+  const scanning = scanDuplicates(null, { mode: 'exact', signal: controller.signal });
+  setTimeout(() => controller.abort(), 5);
+  await assert.rejects(scanning, error => error.name === 'AbortError');
+  assert.deepEqual(state.removed, []);
+  assert.equal(state.tabs.size, 4);
+});
+
+test('explicit content review keeps the last read reply plus protected copies and saves all closed positions', async () => {
+  const root = 'https://linux.do/t/topic/12345';
+  const urls = [root, root+'/8', root+'/36', root+'/2', root+'/9', root+'/40', root+'/77',
+    'https://linux.do/t/topic/67890', root+'?page=2', root+'#version', 'https://wzyp.cn/product/1',
+    'https://wzyp.cn/product/1?utm_source=x', 'https://wzyp.cn/product/1?sku=2'];
+  const state = install(urls.map((url, i) => makeTab(i+1, { url, title: 'same', lastAccessed: i === 2 ? 100 : i+1,
+    pinned: i === 3, audible: i === 4, discarded: i === 5 })), (tab, options) => {
+    assert.equal(options.args[0].readText, false);
+    assert.equal(options.args[0].duplicateReview, true);
+    return { hasDraft: tab.id === 7, reading: { scrollY: tab.id * 10, percent: tab.id * 2 } };
+  });
+  const { groups, mode } = await scanDuplicates(null, { mode: 'content' });
+  assert.equal(groups.length, 1);
+  assert.equal(groups[0][0].id, 3);
+  assert.deepEqual(state.inspected, [1, 2, 3, 7]);
+  const selected = recommendedIds(groups, mode);
+  assert.deepEqual([...selected], []);
+  const confirmedSelection = new Set([1, 2]);
+  assert.deepEqual(state.removed, []);
+  await assert.rejects(archiveDuplicates(groups, confirmedSelection, assert.fail), /网址不一致/);
+  await assert.rejects(archiveDuplicates(groups, confirmedSelection, async () => false, null, { mode }), /归档未确认/);
+  let saved;
+  const outcome = await archiveDuplicates(groups, confirmedSelection, async batch => {
+    saved = structuredClone(batch);
+    assert.deepEqual(state.removed, []);
+  }, null, { mode });
+  assert.deepEqual(outcome.closed.sort(), [1, 2]);
+  assert.deepEqual(saved.windows[0].tabs.map(tab => tab.url), [root, root+'/8']);
+  assert.deepEqual(saved.windows[0].tabs[1].reading, { topic: '12345', floor: '8', scrollY: 20, percent: 4 });
+  assert.equal(state.tabs.get(3).url, root+'/36');
+  assert.equal(state.tabs.size, urls.length - 2);
+});
+
+test('even in content mode a title match, shop candidate, changed version or duplicate membership cannot close', async () => {
+  const root = 'https://linux.do/t/topic/123';
+  const state = install([makeTab(1, { url: root }), makeTab(2, { url: root+'/4' })]);
+  const options = { mode: 'content' };
+  const { groups } = await scanDuplicates(null, options);
+  const [keeper, target] = groups[0];
+  for (const [left, right] of [[root, root+'?sort=latest'], [root, root+'4'], [root, root+'#reply'],
+    ['https://a.example/a', 'https://a.example/b'], ['https://wzyp.cn/product/123', 'https://wzyp.cn/product/123?utm_source=a'],
+    ['https://16688.com.cn/product/1', 'https://16688.com.cn/product/1?sku=green'],
+    ['https://16688.com.cn/order', 'https://16688.com.cn/order']]) {
+    const forged = [[{ ...keeper, url: left }, { ...target, url: right, title: keeper.title }]];
+    await assert.rejects(archiveDuplicates(forged, new Set([2]), assert.fail, null, options), /内容标识/);
+  }
+  await assert.rejects(archiveDuplicates([...groups, ...groups], new Set([2]), assert.fail, null, options), /分组/);
+  await assert.rejects(archiveDuplicates(groups, new Set([1, 2]), assert.fail, null, options), /保留/);
+  assert.deepEqual(state.removed, []);
+});
+
+test('content cleanup checks the chosen keeper, drafts and reading position again after commit', async () => {
+  const root = 'https://linux.do/t/topic/33/';
+  const options = { mode: 'content' };
+  for (const change of ['keeper', 'keeperMoved', 'keeperFloor', 'scroll', 'floor', 'draft', 'opaque', 'accessed']) {
+    let stored = false;
+    const state = install([makeTab(1, { url: root+'8', lastAccessed: 500 }),
+      makeTab(2, { url: root+'36', lastAccessed: 100 })], () => ({
+      reading: { scrollY: stored && change === 'scroll' ? 44 : 0, floor: stored && change === 'floor' ? '37' : '36' },
+      hasDraft: stored && change === 'draft', incomplete: stored && change === 'opaque'
+    }));
+    const { groups } = await scanDuplicates(null, options);
+    assert.deepEqual([...recommendedIds(groups, options.mode)], []);
+    const result = await archiveDuplicates(groups, new Set([2]), async () => {
+      stored = true;
+      if (change === 'keeper') state.tabs.delete(1);
+      if (change === 'keeperMoved') state.tabs.get(1).windowId++;
+      if (change === 'keeperFloor') state.tabs.get(1).url = root+'7';
+      if (change === 'accessed') state.tabs.get(2).lastAccessed++;
+    }, null, options);
+    assert.equal(result.skipped, 1, change);
+    assert.deepEqual(state.removed, [], change);
+  }
+});
+
+test('only allowlisted campaigns can be explicitly merged, and the user can reverse the suggested keeper', async () => {
+  const doc = 'https://example.org/a?article=42';
+  const state = install([doc, doc+'&utm_medium=email', doc+'&page=2', doc+'&q=test']
+    .map((url, index) => makeTab(index+1, { url, lastAccessed: 100+index })));
+  const options = { mode: 'content' };
+  const { groups } = await scanDuplicates(null, options);
+  assert.deepEqual([...recommendedIds(groups, options.mode)], []);
+  await archiveDuplicates(groups, new Set([2]), async () => {}, null, options);
+  assert.deepEqual([...state.tabs.keys()], [1, 3, 4]);
+});
+
+test('pending navigations count at the destination but cannot replace an existing keeper', async () => {
+  const url = 'https://example.org/doc';
+  const state = install([copy(1), makeTab(2, { url: '', pendingUrl: url, status: 'loading' }),
+    copy(3, { pendingUrl: 'https://example.org/new' }), makeTab(4, { url: '', pendingUrl: 'edge://newtab' })]);
+  const result = await scanDuplicates();
+  assert.deepEqual([result.tabCount, result.total, result.review.unique], [4, 3, 2]);
+  assert.equal(result.groups[0][1].reason, '加载中');
+  assert.deepEqual([...recommendedIds(result.groups)], []);
+  assert.deepEqual(state.inspected, [1]);
+  const forged = await archiveDuplicates(result.groups, new Set([1]), assert.fail);
+  assert.equal(forged.skipped, 1);
+});
+
+test('a protected tab never silently replaces the inspected content keeper after removal or reload', async () => {
+  const url = 'https://linux.do/t/topic/7/';
+  const options = { mode: 'content' };
+  for (const change of ['gone', 'newDoc']) {
+    let reload = false;
+    const state = install([1, 2, 3].map(id => makeTab(id, { url: url+id, pinned: id === 3, lastAccessed: 4-id })),
+      tab => reload && tab.id === 1 ? { documentKey: 'different-document' } : {});
+    const { groups } = await scanDuplicates(null, options);
+    const result = await archiveDuplicates(groups, new Set([2]), async () => {
+      if (change === 'gone') state.tabs.delete(1);
+      else reload = true;
+    }, null, options);
+    assert.equal(result.skipped, 1);
+    assert.deepEqual(state.removed, []);
+  }
+});
 
 test('full archive keeps every tab while deduplicated restore keeps the first exact URL copy', async () => {
   const state = install([
@@ -110,12 +314,14 @@ test('duplicate cleanup finishes background copies before closing selected activ
   const state = install([copy(1), copy(2), copy(3, { pinned: true })]);
   const { groups } = await scanDuplicates();
   const remove = chrome.tabs.remove;
-  chrome.tabs.remove = async id => {
-    await remove(id);
-    if (id === 1 && state.tabs.has(2)) state.tabs.get(2).active = true;
+  chrome.tabs.remove = async ids => {
+    const list = Array.isArray(ids) ? ids : [ids];
+    await remove(ids);
+    if (list.includes(1) && state.tabs.has(2)) state.tabs.get(2).active = true;
   };
   await archiveDuplicates(groups, recommendedIds(groups), async () => {});
-  assert.deepEqual(state.removed, [2, 1]);
+  assert.deepEqual(state.removed, [1, 2]);
+  assert.equal(state.events.filter(event => event[0] === 'close').length, 1);
 });
 
 test('duplicate cleanup rechecks keeper, URL, window, document, activity and drafts after committing', async () => {
@@ -264,8 +470,10 @@ test('navigation, a new draft, or a new document after commit prevents closing',
 test('discarded pages are archived without waking or inspecting them', async () => {
   const state = install([makeTab(1, { discarded: true })]);
   const result = await capture(await listWindows(), { close: true, readText: true, commit: async () => {} });
-  assert.equal(result.closed, 1);
+  assert.equal(result.closed, 0);
+  assert.equal(result.kept, 1);
   assert.equal(result.batch.windows[0].tabs[0].contentStatus, 'discarded');
+  assert.equal(result.batch.windows[0].tabs[0].protectedReason, 'discarded');
   assert.deepEqual(state.inspected, []);
 });
 
@@ -381,6 +589,8 @@ test('designMode editors and non-empty textareas are detected as drafts', () => 
   const textarea = { tagName: 'TEXTAREA', type: 'textarea', value: 'Loaded draft', defaultValue: 'Loaded draft', matches: () => false };
   globalThis.document = { title: 'Editor', querySelectorAll: () => [textarea] };
   assert.equal(extractPage().hasDraft, true);
+  document.querySelectorAll = () => [{ tagName: 'INPUT', type: 'text', value: 'draft', defaultValue: '', matches: () => true }];
+  assert.equal(extractPage().hasDraft, true, 'native inputs with role=textbox still need value checks');
   document.querySelectorAll = () => [];
   document.designMode = 'on';
   assert.equal(extractPage().hasDraft, true);

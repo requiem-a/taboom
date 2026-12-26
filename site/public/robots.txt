@@ -1,0 +1,5 @@
+User-agent: *
+Allow: /
+
+# Public landing page and machine-readable summary.
+Sitemap: https://taboom.loc.cc/sitemap.xml

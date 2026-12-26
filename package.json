@@ -1,15 +1,17 @@
 {
   "name": "taboom",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "本地优先的多 Profile 标签归档和查找工具",
   "type": "module",
   "scripts": {
     "start": "node server/main.mjs",
+    "start:edge": "node server/edge.mjs",
     "start:dev-api": "node server/main.mjs start --ui-origin http://localhost:5173 --ui-origin http://127.0.0.1:5173",
     "token": "node server/main.mjs token",
     "dev:web": "npm --prefix web run dev",
     "dev:site": "npm --prefix site run dev",
+    "build:windows": "npm run build:web && powershell.exe -NoProfile -File installer/build.ps1",
     "build:web": "npm --prefix web run build",
     "build:site": "npm --prefix site run build",
     "build:all": "npm --prefix web run build && npm --prefix site run build",

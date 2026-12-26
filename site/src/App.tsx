@@ -4,6 +4,7 @@ import { OomSimulator } from './components/OomSimulator'
 import { ArchitectureSection } from './components/ArchitectureSection'
 import { ApiQuickstartSection } from './components/ApiQuickstartSection'
 import { BoundariesSection } from './components/BoundariesSection'
+import { SiteFaq } from './components/SiteFaq'
 import { Footer } from './components/Footer'
 
 export function App() {
@@ -16,6 +17,7 @@ export function App() {
         <ArchitectureSection />
         <ApiQuickstartSection />
         <BoundariesSection />
+        <SiteFaq />
       </main>
       <Footer />
     </>

@@ -7,6 +7,7 @@ const OUTCOME = 'backendAgentLastOutcome';
 const LOCK = 'backend-agent';
 let running;
 let clientCache;
+let previewCache;
 
 async function exclusive(work, skipBusy = false) {
   const locks = globalThis.navigator?.locks;
@@ -151,11 +152,13 @@ export async function clearAgent() {
   return exclusive(async () => {
     await chrome.storage.local.remove(CONFIG);
     clientCache = undefined;
+    previewCache = undefined;
     return { enabled: false };
   });
 }
 
 export async function agentStatus() {
+  const me = await initProfile(browserName());
   const stored = await chrome.storage.local.get([CONFIG, OUTCOME]);
   const config = stored[CONFIG];
   let enabled = false;
@@ -168,15 +171,92 @@ export async function agentStatus() {
     baseUrl = client.baseUrl;
     profileId = client.profileId;
   } catch { /* Invalid or foreign config must never be reported as enabled. */ }
-  return { enabled, ...(enabled ? { baseUrl, profileId } : {}), lastOutcome: safeOutcome(stored[OUTCOME]) };
+  return {
+    enabled,
+    browser: browserName(),
+    profileId: me.id,
+    name: me.name,
+    ...(enabled ? { baseUrl, profileId } : {}),
+    lastOutcome: safeOutcome(stored[OUTCOME])
+  };
+}
+
+/** Redeem a 2-minute, single-use ticket minted by the authenticated console. */
+export async function redeemPairing({ baseUrl = 'http://127.0.0.1:43127', ticket } = {}) {
+  const me = await initProfile(browserName());
+  if (typeof ticket !== 'string' || !/^[-_A-Za-z0-9]{43}$/.test(ticket)) throw new Error('配对请求已失效，请从网页控制台重新开始。');
+  const validated = new BackendClient({ baseUrl, profileId: me.id, token: `tp_${me.id}.${'0'.repeat(43)}` });
+  let response;
+  try {
+    response = await fetch(`${validated.baseUrl}/api/v1/pairings/redeem`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ticket }),
+      credentials: 'omit',
+      redirect: 'error',
+      cache: 'no-store',
+      signal: AbortSignal.timeout(10_000)
+    });
+  } catch {
+    throw Object.assign(new Error('无法连接本机服务，请重新从网页控制台发起配对。'), { code: 'PAIRING_NETWORK_ERROR' });
+  }
+  let payload;
+  try { payload = await response.json(); } catch {
+    throw Object.assign(new Error('本机服务返回了无效的配对结果。'), { code: 'PAIRING_INVALID_RESPONSE' });
+  }
+  if (!response.ok) {
+    const code = typeof payload?.error?.code === 'string' ? payload.error.code : 'PAIRING_REJECTED';
+    const message = code === 'PROFILE_ALREADY_REGISTERED'
+      ? '此 Profile 已登记。请从网页控制台的「浏览器配置」为它轮换令牌后重新连接。'
+      : code === 'PAIRING_TICKET_EXPIRED'
+        ? '配对请求已过期，请返回网页控制台重新连接。'
+        : '配对未完成，请返回网页控制台重试。';
+    throw Object.assign(new Error(message), { code, status: response.status });
+  }
+  const result = payload?.data;
+  if (result?.profile?.id !== me.id || result.profile.browser !== browserName()
+    || typeof result.token !== 'string' || !result.token.startsWith(`tp_${me.id}.`)) {
+    throw Object.assign(new Error('配对返回的个人资料与当前浏览器不匹配。'), { code: 'PAIRING_PROFILE_MISMATCH' });
+  }
+  // Keep the one-time credential even if the service goes down before its first heartbeat.
+  const config = {baseUrl: validated.baseUrl, profileId: me.id, token: result.token};
+  await configureAgent(config);
+  const registered = await clientFor(config).heartbeat();
+  if (registered?.id !== me.id || registered.browser !== browserName()) throw new Error('心跳未能确认当前个人资料。');
+  return {enabled:true,baseUrl:validated.baseUrl,profileId:me.id,name:result.profile.name};
 }
 
 // Window changes must not claim queued commands or delay the command lock.
-export async function reportWindows() {
+export async function reportWindows({ windowIds, removedWindowIds = [] } = {}) {
   const config = (await chrome.storage.local.get(CONFIG))[CONFIG];
-  if (!config) return;
+  if (!config) return false;
   await currentProfile(config);
-  await clientFor(config).heartbeat(await previewWindows());
+  const key = config.baseUrl + ':' + config.profileId;
+  const old = previewCache?.key === key ? previewCache.windows : undefined;
+  const client = clientFor(config);
+  const windows = windowIds === undefined ? await previewWindows() : undefined;
+  const reportAll = async () => {
+    const full = windows ?? await previewWindows();
+    const result = await client.heartbeat(full);
+    previewCache = { key, windows: new Map(full.map(win => [win.id, JSON.stringify(win)])) };
+    return result?.previewKnown !== false;
+  };
+  if (!old || windowIds === undefined) return reportAll();
+  const partial = await previewWindows(windowIds);
+  const removed = new Set([...removedWindowIds, ...partial.removedWindowIds]);
+  const changes = partial.windows;
+  if (!changes.length && !removed.size) {
+    const heartbeat = await client.heartbeat();
+    if (heartbeat?.previewKnown === false) return reportAll();
+    return false;
+  }
+  const next = new Map(old);
+  for (const id of removed) next.delete(id);
+  for (const win of changes) next.set(win.id, JSON.stringify(win));
+  const heartbeat = await client.heartbeat({ windowChanges: changes, removedWindowIds: [...removed] });
+  if (heartbeat?.previewKnown === false) return reportAll();
+  previewCache = { key, windows: next };
+  return true;
 }
 
 // Run from the extension review page under the same Web Lock as capture/restore.

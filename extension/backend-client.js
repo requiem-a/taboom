@@ -63,8 +63,9 @@ export class BackendClient {
     return envelope.data;
   }
 
-  heartbeat(windows) {
-    return this.request(`/profiles/${this.profileId}/heartbeat`, { method: 'POST', body: windows === undefined ? {} : { windows } });
+  heartbeat(update) {
+    const body = update === undefined ? {} : Array.isArray(update) ? { windows: update } : update;
+    return this.request(`/profiles/${this.profileId}/heartbeat`, { method: 'POST', body });
   }
 
   async uploadBatch(batch) {
